@@ -69,6 +69,17 @@ describe('PasswordResetService', () => {
     );
   });
 
+  it('keeps an unknown managed-account target non-disclosing without queuing credentials', async () => {
+    await expect(
+      service.requestPasswordResetForManagedAccount(undefined),
+    ).resolves.toEqual({
+      message:
+        'If the account is eligible, password reset instructions will be sent.',
+    });
+    expect(repository.queuePasswordReset).not.toHaveBeenCalled();
+    expect(security.createOneTimeCredential).not.toHaveBeenCalled();
+  });
+
   it('stores only a token hash and an encrypted reset URL in the queue request', async () => {
     await service.requestPasswordReset('user@example.test');
 

@@ -77,4 +77,20 @@ describe('CreateTeacherDto', () => {
     const errors = await validate(dto);
     expect(errors.some((error) => error.property === 'phone')).toBe(true);
   });
+
+  it('accepts 100 Unicode code points even when UTF-16 length is greater than 100', async () => {
+    const dto = plainToInstance(CreateTeacherDto, {
+      ...valid,
+      name: '😀'.repeat(100),
+    });
+    await expect(validate(dto)).resolves.toHaveLength(0);
+  });
+
+  it('rejects names outside 1-100 Unicode code points after trimming', async () => {
+    for (const name of ['', '   ', '😀'.repeat(101)]) {
+      const dto = plainToInstance(CreateTeacherDto, { ...valid, name });
+      const errors = await validate(dto);
+      expect(errors.some((error) => error.property === 'name')).toBe(true);
+    }
+  });
 });

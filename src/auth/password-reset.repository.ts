@@ -11,6 +11,7 @@ export interface ClaimedEmail {
   encryptionTag: string;
   claimToken: string;
   attempts: number;
+  purpose: 'PASSWORD_RESET' | 'TEACHER_INVITATION' | 'EMAIL_VERIFICATION';
 }
 
 @Injectable()
@@ -231,11 +232,15 @@ export class PasswordResetRepository {
         outbox.encryption_nonce AS "encryptionNonce",
         outbox.encryption_tag AS "encryptionTag",
         outbox.claim_token AS "claimToken",
-        outbox.attempts
+        outbox.attempts,
+        outbox.purpose AS purpose
     `);
   }
 
-  async isPasswordResetLinkPending(relatedId: string): Promise<boolean> {
+  async isLinkPending(
+    relatedId: string,
+    kind: 'PASSWORD_RESET' | 'TEACHER_INVITATION' | 'EMAIL_VERIFICATION',
+  ): Promise<boolean> {
     const rows = await this.prismaService.client.$queryRaw<
       Array<{ found: boolean }>
     >(Prisma.sql`
@@ -243,7 +248,7 @@ export class PasswordResetRepository {
         SELECT 1
         FROM app.one_time_link
         WHERE id = ${relatedId}::uuid
-          AND kind = 'PASSWORD_RESET'::app.one_time_link_kind_e
+          AND kind = ${kind}::app.one_time_link_kind_e
           AND status = 'PENDING'::app.link_status_e
           AND used_at IS NULL
           AND superseded_at IS NULL
@@ -251,6 +256,10 @@ export class PasswordResetRepository {
       ) AS found
     `);
     return rows[0]?.found === true;
+  }
+
+  async isPasswordResetLinkPending(relatedId: string): Promise<boolean> {
+    return this.isLinkPending(relatedId, 'PASSWORD_RESET');
   }
 
   async markOutboxCancelled(input: {

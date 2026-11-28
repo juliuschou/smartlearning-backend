@@ -13,11 +13,18 @@ export interface TeacherInvitationMailPayload {
   invitationUrl: string;
 }
 
-export type EncryptedMailKind = 'PASSWORD_RESET' | 'TEACHER_INVITATION';
+export interface EmailVerificationMailPayload {
+  recipient: string;
+  verificationUrl: string;
+}
+
+export type EncryptedMailKind =
+  'PASSWORD_RESET' | 'TEACHER_INVITATION' | 'EMAIL_VERIFICATION';
 
 const KIND_KEY: Record<EncryptedMailKind, string> = {
   PASSWORD_RESET: 'resetUrl',
   TEACHER_INVITATION: 'invitationUrl',
+  EMAIL_VERIFICATION: 'verificationUrl',
 };
 
 export interface EncryptedMailPayload {
@@ -45,8 +52,33 @@ export class ResetMailService {
     this.resetUrl('validation-token');
   }
 
+  assertTeacherInvitationConfiguration(): void {
+    if (!this.isOutboxEnabled()) {
+      throw new ServiceUnavailableException({
+        code: 'AUTH_SERVICE_UNAVAILABLE',
+        message: 'Authentication service is temporarily unavailable.',
+      });
+    }
+    this.encryptionKey();
+    this.teacherInvitationUrl('validation-token');
+  }
+
+  assertEmailVerificationConfiguration(): void {
+    if (!this.isOutboxEnabled()) {
+      throw new ServiceUnavailableException({
+        code: 'AUTH_SERVICE_UNAVAILABLE',
+        message: 'Authentication service is temporarily unavailable.',
+      });
+    }
+    this.encryptionKey();
+    this.emailVerificationUrl('validation-token');
+  }
+
   encryptPayload(
-    payload: PasswordResetMailPayload | TeacherInvitationMailPayload,
+    payload:
+      | PasswordResetMailPayload
+      | TeacherInvitationMailPayload
+      | EmailVerificationMailPayload,
   ): EncryptedMailPayload {
     // 信件內容會暫存在資料庫等待寄送，因此先加密，避免收件地址與一次性連結被直接讀出。
     const nonce = randomBytes(12);
@@ -65,7 +97,10 @@ export class ResetMailService {
   decryptPayload(
     payload: EncryptedMailPayload,
     kind: EncryptedMailKind = 'PASSWORD_RESET',
-  ): PasswordResetMailPayload | TeacherInvitationMailPayload {
+  ):
+    | PasswordResetMailPayload
+    | TeacherInvitationMailPayload
+    | EmailVerificationMailPayload {
     const decipher = createDecipheriv(
       'aes-256-gcm',
       this.encryptionKey(),
@@ -93,6 +128,14 @@ export class ResetMailService {
     return this.resetUrl(token);
   }
 
+  buildEmailVerificationUrl(token: string): string {
+    return this.emailVerificationUrl(token);
+  }
+
+  buildTeacherInvitationUrl(token: string): string {
+    return this.teacherInvitationUrl(token);
+  }
+
   async sendPasswordResetEmail(
     recipient: string,
     resetUrl: string,
@@ -103,6 +146,32 @@ export class ResetMailService {
       to: recipient,
       subject: 'Reset your SmartLearning password',
       text: `Use this one-time link within 30 minutes to reset your password:\n\n${resetUrl}\n\nIf you did not request this, you can ignore this email.`,
+    });
+  }
+
+  async sendTeacherInvitationEmail(
+    recipient: string,
+    invitationUrl: string,
+  ): Promise<void> {
+    const transporter = this.createTransporter();
+    await transporter.sendMail({
+      from: this.config.get<string>('GMAIL_FROM')?.trim() || this.smtpUser(),
+      to: recipient,
+      subject: 'Activate your SmartLearning account',
+      text: `Use this one-time invitation link within seven days to activate your account:\n\n${invitationUrl}\n`,
+    });
+  }
+
+  async sendEmailVerificationEmail(
+    recipient: string,
+    verificationUrl: string,
+  ): Promise<void> {
+    const transporter = this.createTransporter();
+    await transporter.sendMail({
+      from: this.config.get<string>('GMAIL_FROM')?.trim() || this.smtpUser(),
+      to: recipient,
+      subject: 'Verify your SmartLearning email address',
+      text: `Use this one-time link within seven days to verify your email address:\n\n${verificationUrl}\n`,
     });
   }
 
@@ -147,6 +216,76 @@ export class ResetMailService {
       });
     }
     // 只接受乾淨的網頁連結；一次性 bearer token 放在 fragment，避免進入 HTTP request URL、伺服器日誌或 referrer。
+    if (
+      !['http:', 'https:'].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    ) {
+      throw new ServiceUnavailableException({
+        code: 'AUTH_SERVICE_UNAVAILABLE',
+        message: 'Authentication service is temporarily unavailable.',
+      });
+    }
+    url.hash = new URLSearchParams({ token }).toString();
+    return url.toString();
+  }
+
+  private teacherInvitationUrl(token: string): string {
+    const configured = this.config
+      .get<string>('TEACHER_INVITATION_URL')
+      ?.trim();
+    if (!configured) {
+      throw new ServiceUnavailableException({
+        code: 'AUTH_SERVICE_UNAVAILABLE',
+        message: 'Authentication service is temporarily unavailable.',
+      });
+    }
+    let url: URL;
+    try {
+      url = new URL(configured);
+    } catch {
+      throw new ServiceUnavailableException({
+        code: 'AUTH_SERVICE_UNAVAILABLE',
+        message: 'Authentication service is temporarily unavailable.',
+      });
+    }
+    if (
+      !['http:', 'https:'].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    ) {
+      throw new ServiceUnavailableException({
+        code: 'AUTH_SERVICE_UNAVAILABLE',
+        message: 'Authentication service is temporarily unavailable.',
+      });
+    }
+    url.hash = new URLSearchParams({ token }).toString();
+    return url.toString();
+  }
+
+  private emailVerificationUrl(token: string): string {
+    const configured = this.config
+      .get<string>('EMAIL_VERIFICATION_URL')
+      ?.trim();
+    if (!configured) {
+      throw new ServiceUnavailableException({
+        code: 'AUTH_SERVICE_UNAVAILABLE',
+        message: 'Authentication service is temporarily unavailable.',
+      });
+    }
+    let url: URL;
+    try {
+      url = new URL(configured);
+    } catch {
+      throw new ServiceUnavailableException({
+        code: 'AUTH_SERVICE_UNAVAILABLE',
+        message: 'Authentication service is temporarily unavailable.',
+      });
+    }
     if (
       !['http:', 'https:'].includes(url.protocol) ||
       url.username ||

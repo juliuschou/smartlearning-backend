@@ -40,6 +40,8 @@ import {
   ResetPasswordDto,
 } from './password-reset.dto';
 import { PasswordResetService } from './password-reset.service';
+import { VerifyEmailDto } from './email-verification.dto';
+import { ActivateTeacherInvitationDto } from './invitation-activation.dto';
 
 type CookieRequest = Request & {
   cookies: Record<string, string | undefined>;
@@ -267,6 +269,40 @@ export class AuthController {
   })
   async resetPassword(@Body() body: ResetPasswordDto): Promise<void> {
     await this.passwordResetService.resetPassword(body.token, body.newPassword);
+  }
+
+  @Post('invitation/activate')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: '使用一次性邀請連結啟用老師帳號並設定密碼' })
+  @ApiHeader({ name: CSRF_HEADER_NAME, required: true })
+  @ApiBody({ type: ActivateTeacherInvitationDto })
+  @ApiResponse({ status: 204, description: '老師帳號已啟用，Email 已驗證。' })
+  @ApiResponse({
+    status: 400,
+    description: '邀請連結無效、已使用、已逾期或密碼不符合政策。',
+  })
+  @ApiResponse({ status: 403, description: '來源或 CSRF 驗證失敗。' })
+  @ApiResponse({ status: 503, description: '驗證服務目前無法使用。' })
+  async activateTeacherInvitation(
+    @Body() body: ActivateTeacherInvitationDto,
+  ): Promise<void> {
+    await this.authService.activateTeacherInvitation(
+      body.token,
+      body.newPassword,
+    );
+  }
+
+  @Post('email/verify')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: '使用一次性連結驗證已更新的 Email' })
+  @ApiHeader({ name: CSRF_HEADER_NAME, required: true })
+  @ApiBody({ type: VerifyEmailDto })
+  @ApiResponse({ status: 204, description: 'Email 已驗證。' })
+  @ApiResponse({ status: 400, description: '驗證連結無效、已使用或已逾期。' })
+  @ApiResponse({ status: 403, description: '來源或 CSRF 驗證失敗。' })
+  @ApiResponse({ status: 503, description: '驗證服務目前無法使用。' })
+  async verifyEmail(@Body() body: VerifyEmailDto): Promise<void> {
+    await this.authService.verifyEmail(body.token);
   }
 
   @Post('password/change')

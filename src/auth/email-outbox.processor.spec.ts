@@ -5,7 +5,7 @@ import { ResetMailService } from './reset-mail.service';
 describe('EmailOutboxProcessor', () => {
   const repository = {
     claimOutboxBatch: jest.fn(),
-    isPasswordResetLinkPending: jest.fn(),
+    isLinkPending: jest.fn(),
     markOutboxCancelled: jest.fn(),
     markOutboxSent: jest.fn(),
     markOutboxFailed: jest.fn(),
@@ -14,6 +14,8 @@ describe('EmailOutboxProcessor', () => {
     isOutboxEnabled: jest.fn(),
     decryptPayload: jest.fn(),
     sendPasswordResetEmail: jest.fn(),
+    sendTeacherInvitationEmail: jest.fn(),
+    sendEmailVerificationEmail: jest.fn(),
   };
   const processor = new EmailOutboxProcessor(
     repository as unknown as PasswordResetRepository,
@@ -21,6 +23,7 @@ describe('EmailOutboxProcessor', () => {
   );
   const job = {
     id: 'outbox-id',
+    purpose: 'PASSWORD_RESET' as const,
     relatedId: 'link-id',
     encryptedPayload: 'ciphertext',
     encryptionNonce: 'nonce',
@@ -33,7 +36,7 @@ describe('EmailOutboxProcessor', () => {
     jest.clearAllMocks();
     mail.isOutboxEnabled.mockReturnValue(true);
     repository.claimOutboxBatch.mockResolvedValue([job]);
-    repository.isPasswordResetLinkPending.mockResolvedValue(true);
+    repository.isLinkPending.mockResolvedValue(true);
     mail.decryptPayload.mockReturnValue({
       recipient: 'user@example.test',
       resetUrl: 'https://app.example.test/reset#token=secret-token',
@@ -48,6 +51,10 @@ describe('EmailOutboxProcessor', () => {
     await processor.drain();
 
     expect(repository.claimOutboxBatch).toHaveBeenCalledWith(10);
+    expect(repository.isLinkPending).toHaveBeenCalledWith(
+      'link-id',
+      'PASSWORD_RESET',
+    );
     expect(mail.sendPasswordResetEmail).toHaveBeenCalledWith(
       'user@example.test',
       'https://app.example.test/reset#token=secret-token',
@@ -60,8 +67,42 @@ describe('EmailOutboxProcessor', () => {
     expect(repository.markOutboxFailed).not.toHaveBeenCalled();
   });
 
+  it('delivers teacher invitation jobs through the invitation sender', async () => {
+    repository.claimOutboxBatch.mockResolvedValue([
+      { ...job, purpose: 'TEACHER_INVITATION' },
+    ]);
+    mail.decryptPayload.mockReturnValue({
+      recipient: 'teacher@example.test',
+      invitationUrl: 'https://app.example.test/invite#token=secret',
+    });
+
+    await processor.drain();
+
+    expect(mail.sendTeacherInvitationEmail).toHaveBeenCalledWith(
+      'teacher@example.test',
+      'https://app.example.test/invite#token=secret',
+    );
+  });
+
+  it('delivers email-verification jobs through the verification sender', async () => {
+    repository.claimOutboxBatch.mockResolvedValue([
+      { ...job, purpose: 'EMAIL_VERIFICATION' },
+    ]);
+    mail.decryptPayload.mockReturnValue({
+      recipient: 'new@example.test',
+      verificationUrl: 'https://app.example.test/verify#token=secret',
+    });
+
+    await processor.drain();
+
+    expect(mail.sendEmailVerificationEmail).toHaveBeenCalledWith(
+      'new@example.test',
+      'https://app.example.test/verify#token=secret',
+    );
+  });
+
   it('does not deliver cancelled/expired links', async () => {
-    repository.isPasswordResetLinkPending.mockResolvedValue(false);
+    repository.isLinkPending.mockResolvedValue(false);
 
     await processor.drain();
 

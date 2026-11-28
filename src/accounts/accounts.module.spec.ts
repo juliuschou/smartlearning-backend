@@ -1,7 +1,7 @@
 import { Test } from '@nestjs/testing';
-import { ConfigService } from '@nestjs/config';
 import { AuthSecurityService } from '../auth/auth-security.service';
 import { ResetMailService } from '../auth/reset-mail.service';
+import { PasswordResetService } from '../auth/password-reset.service';
 import { AccountsRepository } from './accounts.repository';
 import { AccountsService } from './accounts.service';
 import { bootstrapAdmin } from '../bootstrap/bootstrap-admin.core';
@@ -41,7 +41,7 @@ describe('AccountsService wiring smoke', () => {
         { provide: AccountsRepository, useValue: {} },
         { provide: AuthSecurityService, useValue: {} },
         { provide: ResetMailService, useValue: {} },
-        { provide: ConfigService, useValue: { get: () => undefined } },
+        { provide: PasswordResetService, useValue: {} },
       ],
     }).compile();
     expect(module.get(AccountsService)).toBeDefined();
