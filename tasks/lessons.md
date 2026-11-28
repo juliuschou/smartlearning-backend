@@ -42,9 +42,30 @@
 - **Prevention rule:** 普通文字輸入直接使用 `rl.question(提示字串, callback)`；隱藏輸入則在切換 raw mode 後輸出明確提示。每個互動步驟都要有可見提示，且非 TTY 時安全拒絕。
 - **Tripwire:** 對互動式 CLI 檢查每個 `question` 都帶非空提示；人工驗收時確認第一個提示在輸入前可見，不能只以非互動測試通過代表 UX 已驗證。
 
+## Jest mock 的一次性回傳值需先清空舊佇列
+
+- **Failure mode:** 測試在 `mockResolvedValueOnce()` 已排入預設回傳值後，再追加特定情境的回傳序列，結果情境資料落在舊佇列之後，讓不變條件測試走錯分支。
+- **Detection signal:** 預期拒絕的交易測試反而成功，檢查發現被測 query 收到的是前一個測試設定或預設 mock 結果。
+- **Prevention rule:** 對同一個 mock 重新安排有順序的回傳值前先呼叫 `mockReset()`，再逐項設定 lock、目標資料與 aggregate query 的結果。
+- **Tripwire:** 寫有多個 `$queryRaw` 呼叫的交易測試時，逐次核對每個 mock 回傳值對應的 query 順序，並在首個 domain error 測試中驗證寫入 mock 未被呼叫。
+
 ## 更新 task checklist 前必須保留既有歷史
 
 - **Failure mode:** 以整檔 Write 建立新任務區塊，覆寫了累積中的 `tasks/todo.md` 歷史紀錄。
 - **Detection signal:** `git diff --stat` 顯示 todo 檔大量刪除，遠超本次新增任務區塊。
 - **Prevention rule:** 更新任務追蹤前先讀取完整檔案；以精確 Edit 在尾端附加區塊，不得用 Write 替換累積檔案。若發現覆寫，保留證據並取得使用者同意後才從基準版本恢復。
 - **Tripwire:** 修改前後比對 `git diff --numstat -- tasks/todo.md`；若刪除行數非預期，停止交付並先確認恢復方案。
+
+## 新增測試檔前先確認路徑是否已有內容
+
+- **Failure mode:** 以 `Write` 建立測試檔時，未先讀取同名既有檔案，覆蓋了原有驗收案例。
+- **Detection signal:** `git diff` 顯示既有測試大量刪除，或工作樹初始狀態與目前檔案清單不一致。
+- **Prevention rule:** 寫入前先 `Read` 目標路徑；若檔案存在，以精確 `Edit` 補充測試，不以新檔內容取代整檔。建立後檢查 diff 確認舊案例保留。
+- **Tripwire:** 對每個新測試檔確認 `git status` 與 `git diff --stat -- <path>`；任何非預期刪除都先恢復既有測試再繼續。
+
+## Raw SQL alias 必須與 TypeScript row 型別同步
+
+- **Failure mode:** 變更 Raw SQL SELECT alias 後，未同步 `$queryRaw<T>` 的 row 欄位型別，導致 TypeScript 仍以舊欄位名稱推論，編譯失敗。
+- **Detection signal:** typecheck 回報 row property 不存在，雖 SQL 已輸出新 alias，泛型型別或 mock fixture 仍使用舊欄位名稱。
+- **Prevention rule:** 修改 raw-query SELECT alias 時，同步更新 query result generic、資料轉換和所有 mock fixtures；以 typecheck 和 repository unit test 驗證。
+- **Tripwire:** 對新增／改名 alias 搜尋舊欄位名，確認 SQL alias、泛型 property、service access 及測試 mock 完全一致。

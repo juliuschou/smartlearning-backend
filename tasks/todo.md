@@ -87,3 +87,92 @@
 - Bootstrap 憑證交付管道依指引屬「待核定」部署契約
 - 批次管理補 Idempotency-Key 持久化（本次以衝突即冪等 + OpenAPI 揭露）
 - 兩個舊 run 的 retained volumes（已刪 `20261122153112` 與本次 `20261123120405` 的 pgdata/secrets 仍在）待處置
+
+---
+
+# 2026-11-23 M03-09 Role Assignment API + Integration Tests
+
+## Goal / acceptance criteria
+- [ ] Add `PATCH /teachers/:accountId/roles` replacing an account's fixed role set; use `M03_WRITE` as explicitly selected by user.
+- [ ] Only existing enabled V1 roles (`SYSTEM_ADMIN`, `TEACHER`) accepted; preserve assignments not removed, avoid duplicates, record actor for newly assigned roles.
+- [ ] Reject self-promotion, disabled targets, invalid or empty role sets, removing an ACTIVE account's final effective role, and removing the last effective system administrator; no partial writes.
+- [ ] Every assignment mutation obtains `lockRoleIntegrityInvariants` and performs predicate checks + write atomically.
+- [ ] Add unit and disposable-DB HTTP integration tests; update Swagger/OpenAPI and M03_WRITE permission description consistently.
+
+## Risk & rollback
+- Risk: high — authorization and last-role/last-admin integrity.
+- Affected: accounts API/service/repository, role invariant lock, permission catalog migration, OpenAPI, tests.
+- Rollback: revert application/API/tests/docs; do not automatically revert deployed DB state. Any existing migration description must be updated using a new additive migration, not by rewriting an applied migration.
+- No Docker, DB, migration, account provisioning, or external-service operation without separate explicit authorization and fresh isolated DB preflight.
+
+## Working notes
+- Contract decision: `M03_WRITE` will authorize M03-09 per user choice; update permission description to state role assignment is included.
+- API contract: `PATCH /teachers/:accountId/roles` replaces the target's final `roleCodes` set; add/remove are handled atomically and repeated identical sets are idempotent.
+- Role replacement, teacher creation, and bootstrap now acquire the same cross-module advisory lock; M03-03 business behavior is otherwise unchanged.
+- Integration spec must use explicit `TEST_DB_RUN_ID` and `assertIntegrationReady`; each DB run must be newly created and disposable. No DB-backed test execution is authorized by this task yet.
+
+## Steps
+- [x] Implement DTO/controller/service/repository and atomic invariant checks.
+- [x] Add focused unit tests for validation, authorization, mapping, and service error handling.
+- [x] Add disposable-DB HTTP integration test covering success, duplicate/idempotent replacement, invited target (including empty-set rejection), unknown account/role, final-role/admin constraints, concurrent admin self-demotions, self-promotion, disabled target, auth/CSRF/Origin, and unchanged DB state on rejection. (Disabled-role branch has repository unit coverage; integration test avoids mutating the migration-seeded role catalog.)
+- [x] Add additive migration updating `M03_WRITE` permission description; do not modify an already-applied migration.
+- [ ] Export/check OpenAPI, run targeted unit tests and offline lint/typecheck/build. (Verification in progress.)
+- [ ] Run DB integration test only after separate authorization and fresh test DB setup; record exact results and cleanup.
+- [ ] Record Results, verification scope, and unverified DB scenarios.
+
+---
+
+# 2026-11-28 M03 Remaining REST Endpoints
+
+## Goal / acceptance criteria
+- [ ] Implement M03-01/02 teacher list/search, M03-04 profile edit, M03-05 detail, M03-06/07 status changes, M03-08 admin password reset, invitation resend, M03-10 teacher activity summary, M03-11 delete-as-disable, and batch operations per the requirements spec.
+- [ ] Preserve the current uncommitted M03-09 work; enforce operation-level authorization, response minimization, stable bounded pagination, concurrency invariants, and durable idempotency.
+- [ ] Update OpenAPI and map applicable M03 acceptance criteria to tests; disclose any M01/M07/M09 blockers without claiming those criteria pass.
+
+## Risk & rollback
+- Risk: high — account access, credential revocation, last effective system administrator, batch consistency and cross-module side effects.
+- Rollback: revert only this task's additions; do not automatically reverse deployed data or migrations.
+- No database, Docker, migration execution, email delivery, or shared environment mutations without required authorization and a fresh isolated DB preflight.
+
+## Working notes
+- Existing dirty M03-09 changes are user work and are a protected baseline.
+- Known remaining blockers for later M03 slices: no M07 teaching-session implementation/service; M09 aggregation contract must be verified. Invitation activation/resend, admin-triggered password reset, and disabled-account reactivation are implemented using existing M01/role primitives. M03 spec does not prescribe REST paths; new route names are design decisions documented in OpenAPI.
+- User selected page-number/offset pagination. This slice implements `page` starting at 1, default `limit=20`, max `limit=100`, max offset 100000, allow-listed sort fields/directions with `id` stable tie-breaker; an out-of-range page within the offset bound returns an empty page. Defaults and the offset cap are implementation decisions; M03 did not state these values.
+- Existing permission catalog explicitly provides `M03_READ` and `M03_WRITE`; implemented read routes require `M03_READ`, and profile/create/role/invitation/password-reset mutations require `M03_WRITE`. These are explicit mappings; never grant based on SYSTEM_ADMIN role alone.
+- Batch account/database writes remain all-or-none; M03 explicitly keeps already-terminated activities ended if a later termination fails. The implementation must preserve that split and must not claim external activity side effects are rolled back.
+
+## Steps
+- [x] Checkpoint A: confirmed page/offset choice; reviewed existing permission seed, outbox/password-reset, role lock and session revocation helpers; identified missing M07 implementation and invite sender. User then authorized including M01 Email verification in the first coding slice.
+- [x] Implement and test M03-01/02 list/search, M03-04 profile edit, and M03-05 detail with bounded pagination, minimized projections, version checks, and Email re-verification.
+- [ ] Implement account lifecycle status changes and delete-as-disable. `POST /teachers/{accountId}/reactivate` is implemented; disable/delete success remains blocked until an M07 termination contract is available.
+- [x] Implement the M01 invitation activation flow, resend invitation, and admin-triggered password reset using existing one-time-link/outbox primitives. Routes are design decisions because M03 does not prescribe paths; see OpenAPI documentation.
+- [ ] Implement teacher activity aggregation and batch operations only after M07/M09 service contracts and durable idempotency semantics are available.
+- [x] Update OpenAPI and add focused unit tests for the completed query/profile slice.
+- [x] Run targeted unit tests, lint, typecheck/build and OpenAPI verification for this slice.
+- [ ] Run DB integration tests only after required approval and fresh isolated test DB setup.
+- [x] Record Results and unresolved acceptance items for this slice.
+
+## Results — first REST slice (2026-11-28)
+
+- Added `GET /teachers` for search/filter, page/offset pagination, stable allow-listed sorting, and summarized page metadata; added `GET /teachers/:accountId` with teacher-only scope and minimal fields; added `PATCH /teachers/:accountId` with field validation, case-insensitive uniqueness, and atomic `updatedAt` optimistic concurrency.
+- Email edits now set `email_verified=false` and enqueue an encrypted, seven-day, single-use verification link in the same transaction. Added `POST /auth/email/verify`; login already rejects unverified addresses. Outbox processing now dispatches password reset, teacher invitation, and email-verification messages. Seven days is an implementation choice because M01/M03 do not specify Email-verification expiry.
+- Read endpoints require `M03_READ`; profile writes require `M03_WRITE`. Added OpenAPI descriptions and `EMAIL_VERIFICATION_URL` configuration documentation. Corrected teacher name validation to count Unicode code points for both create and edit.
+- Verification: `npm test -- --runInBand src/accounts src/auth/auth.service.spec.ts src/auth/auth.controller.spec.ts src/auth/reset-mail.service.spec.ts src/auth/email-outbox.processor.spec.ts` — PASS, 11 suites / 70 tests; `npm run typecheck` — PASS; `npm run lint:check` — PASS; `npm run openapi:export` — PASS; `npm run openapi:client:check` — PASS; `npm run openapi:names:check` — PASS (55 glossary rules); `git diff --check` — PASS.
+- Not run: DB-backed integration tests, E2E tests, migrations and Docker operations. They need separate authorization and a fresh isolated disposable DB environment. No migration was added for this slice; the existing `EMAIL_VERIFICATION` one-time-link enum is reused.
+- Remaining acceptance work: M03-07 disable and M03-11 delete-as-disable, M03-10 activity summary, and batch operations; M07 activity termination and M09 aggregation remain unavailable for verification.
+
+## Results — invitation and reset slice (2026-11-28)
+
+- Added `POST /auth/invitation/activate`: validates a 7-day single-use invitation token and password policy, then atomically consumes the invitation, requires an enabled `TEACHER` role, sets the password hash, marks the Email verified, and transitions `INVITED` to `ACTIVE` under the shared role/account invariant lock.
+- Added `POST /teachers/{accountId}/invitation/resend`: requires `M03_WRITE`, accepts only `INVITED` teachers, enforces the shared 60-second invitation/Email-verification cooldown, supersedes existing invitation links, and queues a new 7-day encrypted outbox message. It returns 202 with expiry metadata, not the bearer token.
+- Added `POST /teachers/{accountId}/password-reset`: requires `M03_WRITE` and delegates to the M01 reset pipeline. It returns the same generic 202 body for missing, disabled, or ineligible targets; reset token/URL are never returned. M01 retains its 30-minute expiry, 60-second cooldown, and session revocation after successful reset.
+- Hardened invitation URL validation to reject credentials, query strings and fragments in the configured base URL; refactored teacher invite configuration checks into `ResetMailService`. Documented all three routes and the selected paths in `docs/openapi.md`; M03 itself does not specify HTTP paths.
+- Verification: targeted Jest command covering accounts and affected auth services/controllers/repositories/outbox — PASS, 13 suites / 93 tests; `npm run typecheck` — PASS; `npm run lint:check` — PASS; `npm run openapi:export` — PASS; `npm run openapi:client:check` — PASS; `npm run openapi:names:check` — PASS (55 rules); `git diff --check` — PASS.
+- Not run: DB integration/E2E, migrations, Docker, or actual mail delivery. Outbox has an unavoidable send-vs-invalidation race once an SMTP send is already in flight: a stale email may still arrive after resend commits, but its one-time token is superseded and cannot be consumed. M07/M09-dependent lifecycle/activity/batch acceptance remains pending.
+
+## Results — account reactivation slice (2026-11-28)
+
+- Added `POST /teachers/{accountId}/reactivate`, requiring `M03_WRITE` and CSRF. The repository serializes account/role writers using `lockRoleIntegrityInvariants`, then performs a `Serializable` transaction that scopes the target to a teacher, permits only `DISABLED → ACTIVE`, requires an enabled fixed role, and changes only account status. No revoked session is recreated or modified.
+- Unit tests cover successful reactivation, absent enabled role, invalid source statuses (`ACTIVE`/`INVITED`), non-teacher scope returning not-found, permission rejection, and the absence of session-table writes. OpenAPI documents the proposed route.
+- Verification: targeted Jest — PASS, 13 suites / 100 tests; `npm run typecheck` — PASS; `npm run lint:check` — PASS; `npm run openapi:export` — PASS; `npm run openapi:client:check` — PASS; `npm run openapi:names:check` — PASS (55 rules); `git diff --check` — PASS.
+- Not run: DB-backed integration/E2E tests. Therefore, the HTTP-level and persisted-session acceptance path has not been verified against PostgreSQL. Disable/delete remain unimplemented because success requires an M07 active-activity termination contract; M03-10 aggregation and batch operations also remain blocked on M07/M09 boundaries.
