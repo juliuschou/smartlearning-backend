@@ -239,8 +239,9 @@ export class PasswordResetRepository {
 
   async isLinkPending(
     relatedId: string,
-    kind: 'PASSWORD_RESET' | 'TEACHER_INVITATION' | 'EMAIL_VERIFICATION',
+    purpose: ClaimedEmail['purpose'],
   ): Promise<boolean> {
+    const linkKind = purpose === 'TEACHER_INVITATION' ? 'INVITATION' : purpose;
     const rows = await this.prismaService.client.$queryRaw<
       Array<{ found: boolean }>
     >(Prisma.sql`
@@ -248,7 +249,7 @@ export class PasswordResetRepository {
         SELECT 1
         FROM app.one_time_link
         WHERE id = ${relatedId}::uuid
-          AND kind = ${kind}::app.one_time_link_kind_e
+          AND kind = ${linkKind}::app.one_time_link_kind_e
           AND status = 'PENDING'::app.link_status_e
           AND used_at IS NULL
           AND superseded_at IS NULL

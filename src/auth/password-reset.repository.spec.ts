@@ -166,6 +166,25 @@ describe('PasswordResetRepository', () => {
     expect(sql).toContain('locked_until <= statement_timestamp()');
   });
 
+  it.each([
+    ['TEACHER_INVITATION', 'INVITATION'],
+    ['PASSWORD_RESET', 'PASSWORD_RESET'],
+    ['EMAIL_VERIFICATION', 'EMAIL_VERIFICATION'],
+  ] as const)('queries link kind %s as %s', async (purpose, linkKind) => {
+    const queryRaw = jest.fn().mockResolvedValue([{ found: true }]);
+    const repository = new PasswordResetRepository({
+      client: { $queryRaw: queryRaw },
+    } as unknown as PrismaService);
+
+    await expect(repository.isLinkPending('link-id', purpose)).resolves.toBe(
+      true,
+    );
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    expect(queryRaw).toHaveBeenCalledWith(
+      expect.objectContaining({ values: ['link-id', linkKind] }),
+    );
+  });
+
   it('does not expire a link when a stale worker no longer owns the lease', async () => {
     const executeRaw = jest.fn().mockResolvedValue(0);
     const transaction = { $executeRaw: executeRaw };
