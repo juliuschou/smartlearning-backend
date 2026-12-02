@@ -25,12 +25,17 @@ import {
   TeacherEmailConflictError,
   TeacherEmailCooldownError,
   TeacherInvitationNotAllowedError,
+  TeacherDeactivationError,
+  TeacherBatchOperationError,
+  TeacherBatchResult,
   TeacherNotFoundError,
   TeacherReactivationError,
   TeacherVersionConflictError,
 } from './accounts.repository';
 import { CreateTeacherDto } from './create-teacher.dto';
 import { TeacherQueryDto } from './teacher-query.dto';
+import { TeacherActivityQueryDto } from './teacher-activity-query.dto';
+import { TeacherBatchRequestDto } from './teacher-batch.dto';
 import { UpdateTeacherDto } from './update-teacher.dto';
 import {
   TeacherManageableRoleCode,
@@ -94,6 +99,39 @@ export class AccountsService {
     } catch (error) {
       if (error instanceof NotFoundException) throw error;
       throw this.teacherQueryUnavailable();
+    }
+  }
+
+  async listTeacherActivities(
+    accountId: string,
+    input: TeacherActivityQueryDto,
+    permissionCodes: string[],
+  ) {
+    if (!permissionCodes.includes(TEACHER_READ_PERMISSION)) {
+      throw this.permissionRequired();
+    }
+    const offset = (input.page - 1) * input.limit;
+    if (!Number.isSafeInteger(offset) || offset > TEACHER_MAX_OFFSET) {
+      throw new BadRequestException({
+        code: 'TEACHER_ACTIVITY_PAGE_OFFSET_OUT_OF_RANGE',
+        message: `The requested activity page offset must not exceed ${TEACHER_MAX_OFFSET}.`,
+      });
+    }
+    try {
+      const teacher = await this.repository.findTeacher(accountId);
+      if (!teacher) throw this.teacherNotFound();
+      return await this.repository.listTeacherActivities({
+        accountId,
+        page: input.page,
+        limit: input.limit,
+      });
+    } catch (error) {
+      if (error instanceof NotFoundException) throw error;
+      this.logger.error('Teacher activity summary query failed.');
+      throw new ServiceUnavailableException({
+        code: 'TEACHER_ACTIVITY_QUERY_UNAVAILABLE',
+        message: 'Teacher activity summaries are temporarily unavailable.',
+      });
     }
   }
 
@@ -292,6 +330,98 @@ export class AccountsService {
     }
   }
 
+  async disableTeacher(
+    accountId: string,
+    permissionCodes: string[],
+    actorUserId: string,
+  ): Promise<{ accountId: string; status: 'DISABLED'; endedSessionIds: string[] }> {
+    if (!permissionCodes.includes(TEACHER_MANAGE_PERMISSION)) {
+      throw this.permissionRequired();
+    }
+    try {
+      return await this.repository.disableTeacher({ accountId, actorUserId });
+    } catch (error) {
+      if (error instanceof TeacherNotFoundError) throw this.teacherNotFound();
+      if (error instanceof TeacherDeactivationError) {
+        throw new ConflictException({ code: error.code, message: error.message });
+      }
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2034'
+      ) {
+        throw new ServiceUnavailableException({
+          code: 'TEACHER_DEACTIVATION_RETRY_REQUIRED',
+          message: 'The teacher could not be disabled right now. Refresh and retry.',
+        });
+      }
+      this.logger.error('Teacher deactivation failed.');
+      throw this.serviceUnavailable();
+    }
+  }
+
+  async executeTeacherBatch(
+    input: TeacherBatchRequestDto,
+    idempotencyKey: string,
+    permissionCodes: string[],
+    actorUserId: string,
+  ): Promise<TeacherBatchResult> {
+    if (!permissionCodes.includes(TEACHER_MANAGE_PERMISSION)) {
+      throw this.permissionRequired();
+    }
+    if (!/^[A-Za-z0-9._:-]{8,128}$/.test(idempotencyKey)) {
+      throw new BadRequestException({
+        code: 'IDEMPOTENCY_KEY_INVALID',
+        message: 'Idempotency-Key must contain 8–128 safe ASCII characters.',
+      });
+    }
+
+    const invitationMaterials: Array<{
+      accountId: string;
+      tokenHash: string;
+      expiresAt: Date;
+      mailPayload: EncryptedMailPayload;
+    }> = [];
+    if (input.operation === 'RESEND_INVITATION') {
+      this.mail.assertTeacherInvitationConfiguration();
+      for (const item of input.items) {
+        const teacher = await this.repository.findTeacher(item.accountId);
+        if (!teacher) throw this.teacherNotFound();
+        const token = this.security.createOneTimeCredential();
+        const expiresAt = new Date(
+          Date.now() + INVITATION_VALIDITY_DAYS * 24 * 60 * 60 * 1000,
+        );
+        invitationMaterials.push({
+          accountId: item.accountId,
+          tokenHash: this.security.hashOneTimeCredential(token),
+          expiresAt,
+          mailPayload: this.mail.encryptPayload({
+            recipient: teacher.email.trim().toLowerCase(),
+            invitationUrl: this.buildInvitationUrl(token),
+          }),
+        });
+      }
+    }
+
+    try {
+      return await this.repository.executeTeacherBatch({
+        idempotencyKey,
+        operation: input.operation,
+        items: input.items,
+        actorUserId,
+        ...(invitationMaterials.length ? { invitationMaterials } : {}),
+      });
+    } catch (error) {
+      if (error instanceof TeacherBatchOperationError) {
+        throw new HttpException(
+          { code: error.code, message: error.message },
+          error.statusCode,
+        );
+      }
+      this.logger.error('Teacher batch operation failed.');
+      throw this.serviceUnavailable();
+    }
+  }
+
   async requestTeacherPasswordReset(
     accountId: string,
     permissionCodes: string[],
@@ -323,18 +453,25 @@ export class AccountsService {
           'You are not allowed to perform this account-management operation.',
       });
     }
-    this.mail.assertTeacherInvitationConfiguration();
+    try {
+      this.mail.assertTeacherInvitationConfiguration();
+    } catch (error) {
+      this.logger.error(
+        'Teacher account creation failed: invitation configuration; check EMAIL_OUTBOX_ENABLED, RESET_OUTBOX_ENCRYPTION_KEY, and TEACHER_INVITATION_URL.',
+      );
+      throw safeTeacherInvitationException(error);
+    }
 
     const normalizedEmail = input.email.trim().toLowerCase();
-    const passwordHash = await this.getDummyPasswordHash();
-    const invitationToken = this.security.createOneTimeCredential();
-    const expiresAt = new Date(
-      Date.now() + INVITATION_VALIDITY_DAYS * 24 * 60 * 60 * 1000,
-    );
-    const mailPayload = this.mail.encryptPayload({
-      recipient: normalizedEmail,
-      invitationUrl: this.buildInvitationUrl(invitationToken),
-    });
+    const { passwordHash, invitationToken, expiresAt, mailPayload } =
+      await this.prepareTeacherInvitation(normalizedEmail).catch(
+        (error: unknown) => {
+          this.logger.error(
+            'Teacher account creation failed: invitation preparation.',
+          );
+          throw safeTeacherInvitationException(error);
+        },
+      );
 
     try {
       const account = await this.repository.createTeacher({
@@ -384,12 +521,15 @@ export class AccountsService {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2034'
       ) {
+        this.logger.warn(
+          'Teacher account creation failed: persistence; transaction conflict (P2034).',
+        );
         throw new ServiceUnavailableException({
           code: 'SERVICE_TEMPORARILY_UNAVAILABLE',
           message: 'The account could not be created right now. Retry.',
         });
       }
-      this.logger.error('Teacher account creation failed.');
+      this.logger.error(teacherPersistenceFailureMessage(error));
       throw this.serviceUnavailable();
     }
   }
@@ -466,6 +606,19 @@ export class AccountsService {
     return this.mail.buildTeacherInvitationUrl(token);
   }
 
+  private async prepareTeacherInvitation(normalizedEmail: string) {
+    const passwordHash = await this.getDummyPasswordHash();
+    const invitationToken = this.security.createOneTimeCredential();
+    const expiresAt = new Date(
+      Date.now() + INVITATION_VALIDITY_DAYS * 24 * 60 * 60 * 1000,
+    );
+    const mailPayload = this.mail.encryptPayload({
+      recipient: normalizedEmail,
+      invitationUrl: this.buildInvitationUrl(invitationToken),
+    });
+    return { passwordHash, invitationToken, expiresAt, mailPayload };
+  }
+
   private getDummyPasswordHash(): Promise<string> {
     // INVITED 帳號尚無密碼；欄位為 NOT NULL，先存無法對應任何已知密碼的雜湊。
     this.dummyPasswordHash ??= argon2.hash(
@@ -482,6 +635,38 @@ export class AccountsService {
   }
 }
 
+function safeTeacherInvitationException(error: unknown): HttpException {
+  if (error instanceof HttpException) return error;
+  // Preserve Nest's default 500 response without having its filter log the raw exception.
+  return new HttpException(
+    {
+      statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+      message: 'Internal server error',
+    },
+    HttpStatus.INTERNAL_SERVER_ERROR,
+  );
+}
+
+function teacherPersistenceFailureMessage(error: unknown): string {
+  const prefix = 'Teacher account creation failed: persistence;';
+  if (error instanceof Prisma.PrismaClientKnownRequestError) {
+    switch (error.code) {
+      case 'P2010': {
+        const code = postgresErrorCause(error)?.originalCode;
+        if (code === '42P01') return `${prefix} table not found (P2010/42P01).`;
+        if (code === '42703')
+          return `${prefix} column not found (P2010/42703).`;
+        if (code === '23503')
+          return `${prefix} foreign key violation (P2010/23503).`;
+        return `${prefix} raw database query failed (P2010).`;
+      }
+      case 'P2024':
+        return `${prefix} connection pool timed out (P2024).`;
+    }
+  }
+  return `${prefix} unexpected error; details suppressed.`;
+}
+
 // 從 P2010 driver-adapter 錯誤中取出被違反的 Postgres 約束名稱；非唯一性衝突回 undefined。
 function uniqueViolationConstraint(error: unknown): string | undefined {
   if (!(
@@ -490,7 +675,14 @@ function uniqueViolationConstraint(error: unknown): string | undefined {
   )) {
     return undefined;
   }
-  const cause = (
+  const cause = postgresErrorCause(error);
+  if (cause?.originalCode !== '23505') return undefined;
+  const match = /constraint "([^"]+)"/.exec(cause.originalMessage ?? '');
+  return match?.[1];
+}
+
+function postgresErrorCause(error: Prisma.PrismaClientKnownRequestError) {
+  return (
     error.meta as
       | {
           driverAdapterError?: {
@@ -499,7 +691,4 @@ function uniqueViolationConstraint(error: unknown): string | undefined {
         }
       | undefined
   )?.driverAdapterError?.cause;
-  if (cause?.originalCode !== '23505') return undefined;
-  const match = /constraint "([^"]+)"/.exec(cause.originalMessage ?? '');
-  return match?.[1];
 }

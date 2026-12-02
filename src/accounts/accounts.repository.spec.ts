@@ -39,7 +39,17 @@ describe('AccountsRepository.replaceTeacherRoles', () => {
         callback(transaction),
       ),
     };
-    repository = new AccountsRepository({ client } as never);
+    repository = new AccountsRepository(
+      { client } as never,
+      {
+        endHostedActivitiesInTransaction: jest
+          .fn()
+          .mockResolvedValue({ endedSessionIds: [] }),
+        endHostedActivitiesForBatch: jest
+          .fn()
+          .mockResolvedValue({ endedSessionIds: [] }),
+      } as never,
+    );
   });
 
   it('adds the requested role and audits the authenticated actor', async () => {
@@ -208,7 +218,17 @@ describe('AccountsRepository.resendTeacherInvitation', () => {
       ),
     };
     return {
-      repository: new AccountsRepository({ client } as never),
+      repository: new AccountsRepository(
+      { client } as never,
+      {
+        endHostedActivitiesInTransaction: jest
+          .fn()
+          .mockResolvedValue({ endedSessionIds: [] }),
+        endHostedActivitiesForBatch: jest
+          .fn()
+          .mockResolvedValue({ endedSessionIds: [] }),
+      } as never,
+    ),
       queryRaw,
       executeRaw,
     };
@@ -255,6 +275,159 @@ describe('AccountsRepository.resendTeacherInvitation', () => {
   });
 });
 
+describe('AccountsRepository.executeTeacherBatch idempotency', () => {
+  const request = {
+    idempotencyKey: 'batch-key-123', operation: 'DISABLE' as const,
+    items: [{ accountId: '123e4567-e89b-42d3-a456-426614174000' }],
+    actorUserId: '123e4567-e89b-42d3-a456-426614174001',
+  };
+
+  function repositoryWithExisting(payload: unknown, createdBy = request.actorUserId) {
+    const response = {
+      batchId: 'batch-id', operation: 'DISABLE', status: 'COMPLETED', itemCount: 1,
+      items: [{ accountId: request.items[0].accountId, status: 'APPLIED' }],
+    };
+    const client = {
+      $queryRaw: jest.fn().mockResolvedValueOnce([{
+        id: 'batch-id', status: 'COMPLETED', createdBy, payload,
+      }]),
+      $transaction: jest.fn(),
+    };
+    const activityLifecycle = {
+      endHostedActivitiesInTransaction: jest.fn(),
+      endHostedActivitiesForBatch: jest.fn(),
+    };
+    return { repository: new AccountsRepository({ client } as never, activityLifecycle as never), client, activityLifecycle, response };
+  }
+
+  it('replays the stored response for the same actor and canonical request', async () => {
+    const canonical = JSON.stringify({ operation: 'DISABLE', items: request.items });
+    const { repository, client, activityLifecycle, response } = repositoryWithExisting({ request: canonical, response: {
+      batchId: 'batch-id', operation: 'DISABLE', status: 'COMPLETED', itemCount: 1,
+      items: [{ accountId: request.items[0].accountId, status: 'APPLIED' }],
+    } });
+    await expect(repository.executeTeacherBatch(request)).resolves.toEqual(response);
+    expect(client.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(activityLifecycle.endHostedActivitiesForBatch).not.toHaveBeenCalled();
+  });
+
+  it('rejects a reused key with different content or a different actor', async () => {
+    const canonical = JSON.stringify({ operation: 'DISABLE', items: request.items });
+    const mismatch = repositoryWithExisting({ request: canonical, response: {} });
+    await expect(mismatch.repository.executeTeacherBatch({ ...request, operation: 'ENABLE' }))
+      .rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH' });
+    const otherActor = repositoryWithExisting({ request: canonical, response: {} }, 'another-admin');
+    await expect(otherActor.repository.executeTeacherBatch(request))
+      .rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_ACTOR_MISMATCH' });
+  });
+});
+
+describe('AccountsRepository.listTeacherActivities', () => {
+  it('returns only aggregate projections and excludes individual answer/score tables', async () => {
+    const item = {
+      activityId: 'session-1', title: 'Activity', activityDate: '2026-11-28',
+      status: 'ENDED', joinedCount: 4,
+      summary: { overallCorrectRate: 0.75, overallCompletionRate: 1, textFeedbackCount: 0 },
+      questions: [{
+        questionId: 'question-1', questionNumber: 1, questionType: 'SINGLE_CHOICE',
+        eligibleCount: 4, answeredCount: 3, correctRate: 0.75,
+        answerDistribution: [{ option: 'A', count: 2 }],
+      }],
+      leaderboardSummary: { published: true, entryCount: 4 },
+    };
+    const transaction = {
+      $queryRaw: jest.fn().mockResolvedValueOnce([{ total: 1n }]).mockResolvedValueOnce([item]),
+    };
+    const client = {
+      $transaction: jest.fn((callback: (tx: typeof transaction) => unknown) => callback(transaction)),
+    };
+    const repository = new AccountsRepository(
+      { client } as never,
+      { endHostedActivitiesInTransaction: jest.fn(), endHostedActivitiesForBatch: jest.fn() } as never,
+    );
+
+    await expect(repository.listTeacherActivities({ accountId: 'teacher-1', page: 1, limit: 20 }))
+      .resolves.toMatchObject({ items: [item], totalItems: 1, hasNextPage: false });
+    const reportSql = transaction.$queryRaw.mock.calls[1][0] as { sql?: string; text?: string };
+    const text = `${reportSql.sql ?? ''} ${reportSql.text ?? ''}`;
+    expect(text).toContain('app.answer_distribution');
+    expect(text).toContain('app.participant');
+    expect(text).not.toContain('app.response');
+    expect(text).not.toContain('app.personal_score');
+    expect(text).not.toContain('target_participant_id');
+  });
+});
+
+describe('AccountsRepository.disableTeacher', () => {
+  const accountId = '123e4567-e89b-42d3-a456-426614174000';
+  const actorId = '123e4567-e89b-42d3-a456-426614174001';
+
+  function createRepository(options: { isAdmin?: boolean; remainingAdmins?: bigint } = {}) {
+    const queryRaw = jest
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{
+        status: 'ACTIVE',
+        isTeacher: true,
+        isEffectiveAdmin: options.isAdmin ?? false,
+      }]);
+    if (options.isAdmin) {
+      queryRaw.mockResolvedValueOnce([{ count: options.remainingAdmins ?? 1n }]);
+    }
+    const executeRaw = jest.fn().mockResolvedValue(1);
+    const transaction = { $queryRaw: queryRaw, $executeRaw: executeRaw };
+    const client = {
+      $transaction: jest.fn((callback: (tx: typeof transaction) => unknown) => callback(transaction)),
+    };
+    const activityLifecycle = {
+      endHostedActivitiesInTransaction: jest.fn().mockResolvedValue({ endedSessionIds: ['session-1'] }),
+      endHostedActivitiesForBatch: jest.fn(),
+    };
+    return {
+      repository: new AccountsRepository({ client } as never, activityLifecycle as never),
+      queryRaw,
+      executeRaw,
+      activityLifecycle,
+    };
+  }
+
+  it('ends hosted activities, revokes credentials, and disables the account atomically', async () => {
+    const { repository, executeRaw, activityLifecycle } = createRepository();
+    await expect(repository.disableTeacher({ accountId, actorUserId: actorId })).resolves.toEqual({
+      accountId,
+      status: 'DISABLED',
+      endedSessionIds: ['session-1'],
+    });
+    expect(activityLifecycle.endHostedActivitiesInTransaction).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ hostUserId: accountId, actorUserId: actorId }),
+    );
+    const statements = executeRaw.mock.calls.map(([query]) => {
+      const sql = query as { sql?: string; text?: string };
+      return `${sql.sql ?? ''} ${sql.text ?? ''}`;
+    });
+    expect(statements.some((sql) => sql.includes('UPDATE app.login_session'))).toBe(true);
+    expect(statements.some((sql) => sql.includes('UPDATE app.one_time_link'))).toBe(true);
+    expect(statements.some((sql) => sql.includes("status = 'DISABLED'"))).toBe(true);
+  });
+
+  it('protects the final effective system administrator before lifecycle changes', async () => {
+    const { repository, executeRaw, activityLifecycle } = createRepository({ isAdmin: true, remainingAdmins: 0n });
+    await expect(repository.disableTeacher({ accountId, actorUserId: actorId })).rejects.toMatchObject({
+      code: 'LAST_EFFECTIVE_SYSTEM_ADMIN_REQUIRED',
+    });
+    expect(activityLifecycle.endHostedActivitiesInTransaction).not.toHaveBeenCalled();
+    expect(executeRaw).not.toHaveBeenCalled();
+  });
+
+  it('does not mutate account/session state if M07 activity termination fails', async () => {
+    const { repository, executeRaw, activityLifecycle } = createRepository();
+    activityLifecycle.endHostedActivitiesInTransaction.mockRejectedValue(new Error('activity end failed'));
+    await expect(repository.disableTeacher({ accountId, actorUserId: actorId })).rejects.toThrow('activity end failed');
+    expect(executeRaw).not.toHaveBeenCalled();
+  });
+});
+
 describe('AccountsRepository.reactivateTeacher', () => {
   const accountId = '123e4567-e89b-42d3-a456-426614174000';
 
@@ -275,7 +448,17 @@ describe('AccountsRepository.reactivateTeacher', () => {
       ),
     };
     return {
-      repository: new AccountsRepository({ client } as never),
+      repository: new AccountsRepository(
+      { client } as never,
+      {
+        endHostedActivitiesInTransaction: jest
+          .fn()
+          .mockResolvedValue({ endedSessionIds: [] }),
+        endHostedActivitiesForBatch: jest
+          .fn()
+          .mockResolvedValue({ endedSessionIds: [] }),
+      } as never,
+    ),
       queryRaw,
       executeRaw,
     };

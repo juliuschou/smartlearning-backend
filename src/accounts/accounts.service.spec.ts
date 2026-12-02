@@ -1,4 +1,6 @@
+import { Logger, ServiceUnavailableException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { Prisma } from '../../generated/prisma-app/client';
 import { AuthSecurityService } from '../auth/auth-security.service';
 import { PasswordResetService } from '../auth/password-reset.service';
 import {
@@ -9,8 +11,12 @@ import { AccountsRepository } from './accounts.repository';
 import { AccountsService } from './accounts.service';
 import { UpdateTeacherRolesDto } from './update-teacher-roles.dto';
 import { TeacherQueryDto } from './teacher-query.dto';
+import { TeacherActivityQueryDto } from './teacher-activity-query.dto';
+import { TeacherBatchRequestDto } from './teacher-batch.dto';
 
 describe('AccountsService.createTeacher', () => {
+  const invitationPreflight = jest.fn();
+  const encryptPayload = jest.fn();
   const adminId = 'admin-0000-0000-0000-000000000001';
   const baseInput = {
     name: '王小明',
@@ -32,6 +38,9 @@ describe('AccountsService.createTeacher', () => {
     updateTeacher: jest.Mock;
     resendTeacherInvitation: jest.Mock;
     reactivateTeacher: jest.Mock;
+    disableTeacher: jest.Mock;
+    listTeacherActivities: jest.Mock;
+    executeTeacherBatch: jest.Mock;
   };
   let service: AccountsService;
   let passwordResetService: {
@@ -39,6 +48,8 @@ describe('AccountsService.createTeacher', () => {
   };
 
   beforeEach(async () => {
+    invitationPreflight.mockReset();
+    encryptPayload.mockReset().mockReturnValue(mailPayload);
     repository = {
       listTeachers: jest.fn().mockResolvedValue({
         items: [],
@@ -63,6 +74,18 @@ describe('AccountsService.createTeacher', () => {
       reactivateTeacher: jest.fn().mockResolvedValue({
         accountId: 'account-1',
         status: 'ACTIVE',
+      }),
+      disableTeacher: jest.fn().mockResolvedValue({
+        accountId: 'account-1',
+        status: 'DISABLED',
+        endedSessionIds: [],
+      }),
+      listTeacherActivities: jest.fn().mockResolvedValue({
+        items: [], page: 1, limit: 20, totalItems: 0, totalPages: 0, hasNextPage: false,
+      }),
+      executeTeacherBatch: jest.fn().mockResolvedValue({
+        batchId: 'batch-id', operation: 'DISABLE', status: 'COMPLETED', itemCount: 1,
+        items: [{ accountId: 'account-1', status: 'APPLIED' }],
       }),
       updateTeacher: jest.fn().mockResolvedValue({
         accountId: 'account-1',
@@ -108,13 +131,13 @@ describe('AccountsService.createTeacher', () => {
           provide: ResetMailService,
           useValue: {
             assertQueueConfiguration: () => undefined,
-            assertTeacherInvitationConfiguration: () => undefined,
+            assertTeacherInvitationConfiguration: invitationPreflight,
             assertEmailVerificationConfiguration: () => undefined,
             buildTeacherInvitationUrl: (token: string) =>
               `https://app.example.test/invite#token=${token}`,
             buildEmailVerificationUrl: (token: string) =>
               `https://app.example.test/verify#${token}`,
-            encryptPayload: () => mailPayload,
+            encryptPayload,
           },
         },
         {
@@ -125,6 +148,8 @@ describe('AccountsService.createTeacher', () => {
     }).compile();
     service = module.get(AccountsService);
   });
+
+  afterEach(() => jest.restoreAllMocks());
 
   it('lists teachers only for callers with M03_READ', async () => {
     const query: TeacherQueryDto = {
@@ -201,6 +226,94 @@ describe('AccountsService.createTeacher', () => {
     expect(repository.createTeacher).not.toHaveBeenCalled();
   });
 
+  it('logs only setting names when invitation configuration fails', async () => {
+    const log = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => {});
+    const failure = new ServiceUnavailableException({
+      code: 'AUTH_SERVICE_UNAVAILABLE',
+      message: 'Authentication service is temporarily unavailable.',
+    });
+    invitationPreflight.mockImplementationOnce(() => {
+      throw failure;
+    });
+
+    await expect(
+      service.createTeacher(baseInput, ['M03_WRITE'], adminId),
+    ).rejects.toBe(failure);
+    expect(repository.createTeacher).not.toHaveBeenCalled();
+    expect(log.mock.calls).toEqual([
+      [
+        'Teacher account creation failed: invitation configuration; check EMAIL_OUTBOX_ENABLED, RESET_OUTBOX_ENCRYPTION_KEY, and TEACHER_INVITATION_URL.',
+      ],
+    ]);
+  });
+
+  it('keeps unexpected invitation failures out of Nest’s raw exception log', async () => {
+    const log = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => {});
+    encryptPayload.mockImplementationOnce(() => {
+      throw new Error('secret-token');
+    });
+
+    await expect(
+      service.createTeacher(baseInput, ['M03_WRITE'], adminId),
+    ).rejects.toMatchObject({
+      status: 500,
+      response: { statusCode: 500, message: 'Internal server error' },
+    });
+    expect(repository.createTeacher).not.toHaveBeenCalled();
+    expect(log.mock.calls).toEqual([
+      ['Teacher account creation failed: invitation preparation.'],
+    ]);
+  });
+
+  it.each<[string, string | undefined, string]>([
+    ['P2010', '42P01', 'table not found (P2010/42P01).'],
+    ['P2010', 'secret-unknown-code', 'raw database query failed (P2010).'],
+    ['secret-unknown-code', undefined, 'unexpected error; details suppressed.'],
+    ['P2034', undefined, 'transaction conflict (P2034).'],
+  ])(
+    'logs only an allowlisted persistence diagnosis for %s / %s',
+    async (code, originalCode, diagnostic) => {
+      const level = code === 'P2034' ? 'warn' : 'error';
+      const log = jest
+        .spyOn(Logger.prototype, level)
+        .mockImplementation(() => {});
+      repository.createTeacher.mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError('postgres://user:secret@db', {
+          code,
+          clientVersion: 'test',
+          meta: {
+            driverAdapterError: {
+              cause: {
+                originalCode,
+                originalMessage: 'private SQL and values',
+              },
+            },
+          },
+        }),
+      );
+
+      await expect(
+        service.createTeacher(baseInput, ['M03_WRITE'], adminId),
+      ).rejects.toMatchObject({
+        status: 503,
+        response: {
+          code: 'SERVICE_TEMPORARILY_UNAVAILABLE',
+          message:
+            code === 'P2034'
+              ? 'The account could not be created right now. Retry.'
+              : 'The account service is temporarily unavailable.',
+        },
+      });
+      expect(log.mock.calls).toEqual([
+        [`Teacher account creation failed: persistence; ${diagnostic}`],
+      ]);
+    },
+  );
+
   it('creates the teacher as INVITED with a TEACHER role and hides the token', async () => {
     const result = await service.createTeacher(
       baseInput,
@@ -274,6 +387,65 @@ describe('AccountsService.createTeacher', () => {
       service.reactivateTeacher('account-1', ['M03_READ']),
     ).rejects.toMatchObject({ response: { code: 'M03_PERMISSION_REQUIRED' } });
     expect(repository.reactivateTeacher).toHaveBeenCalledTimes(1);
+  });
+
+  it('disables teachers only for M03_WRITE callers and forwards the actor', async () => {
+    await expect(
+      service.disableTeacher('account-1', ['M03_WRITE'], adminId),
+    ).resolves.toEqual({
+      accountId: 'account-1',
+      status: 'DISABLED',
+      endedSessionIds: [],
+    });
+    expect(repository.disableTeacher).toHaveBeenCalledWith({
+      accountId: 'account-1',
+      actorUserId: adminId,
+    });
+
+    await expect(
+      service.disableTeacher('account-1', ['M03_READ'], adminId),
+    ).rejects.toMatchObject({ response: { code: 'M03_PERMISSION_REQUIRED' } });
+    expect(repository.disableTeacher).toHaveBeenCalledTimes(1);
+  });
+
+  it('lists activity summaries only for M03_READ and scopes them to the teacher', async () => {
+    const query = { page: 1, limit: 20 } as TeacherActivityQueryDto;
+    await expect(
+      service.listTeacherActivities('account-1', query, ['M03_READ']),
+    ).resolves.toMatchObject({ items: [], page: 1 });
+    expect(repository.listTeacherActivities).toHaveBeenCalledWith({
+      accountId: 'account-1',
+      page: 1,
+      limit: 20,
+    });
+
+    await expect(
+      service.listTeacherActivities('account-1', query, ['M03_WRITE']),
+    ).rejects.toMatchObject({ response: { code: 'M03_PERMISSION_REQUIRED' } });
+    expect(repository.listTeacherActivities).toHaveBeenCalledTimes(1);
+  });
+
+  it('executes a batch only with M03_WRITE and validates its idempotency key', async () => {
+    const input = {
+      operation: 'DISABLE',
+      items: [{ accountId: 'account-1' }],
+    } as TeacherBatchRequestDto;
+    await expect(
+      service.executeTeacherBatch(input, 'batch-key-123', ['M03_WRITE'], adminId),
+    ).resolves.toMatchObject({ status: 'COMPLETED', itemCount: 1 });
+    expect(repository.executeTeacherBatch).toHaveBeenCalledWith({
+      idempotencyKey: 'batch-key-123',
+      operation: 'DISABLE',
+      items: input.items,
+      actorUserId: adminId,
+    });
+
+    await expect(
+      service.executeTeacherBatch(input, 'short', ['M03_WRITE'], adminId),
+    ).rejects.toMatchObject({ response: { code: 'IDEMPOTENCY_KEY_INVALID' } });
+    await expect(
+      service.executeTeacherBatch(input, 'valid-key-123', ['M03_READ'], adminId),
+    ).rejects.toMatchObject({ response: { code: 'M03_PERMISSION_REQUIRED' } });
   });
 
   it('requests teacher password resets without returning an account secret', async () => {

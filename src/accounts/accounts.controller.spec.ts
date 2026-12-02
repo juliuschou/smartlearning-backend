@@ -95,6 +95,58 @@ describe('AccountsController', () => {
     expect(createTeacher).toHaveBeenCalledWith(body, ['M03_WRITE'], 'admin-1');
   });
 
+  it('delegates batch operations with the idempotency key and authenticated actor', async () => {
+    const executeTeacherBatch = jest.fn().mockResolvedValue({ batchId: 'batch-id' });
+    const module = await Test.createTestingModule({
+      controllers: [AccountsController],
+      providers: [{ provide: AccountsService, useValue: { executeTeacherBatch } }],
+    })
+      .overrideGuard(AuthSessionGuard)
+      .useValue({ canActivate: () => true })
+      .compile();
+    const controller = module.get(AccountsController);
+    const body = { operation: 'DISABLE', items: [{ accountId: 'teacher-id' }] };
+    const request = {
+      auth: {
+        userAccountId: 'admin-id',
+        permissionSnapshot: { permissionCodes: ['M03_WRITE'] },
+      },
+    };
+
+    await controller.executeTeacherBatch(body as never, 'unique-key-123', request as never);
+    expect(executeTeacherBatch).toHaveBeenCalledWith(
+      body,
+      'unique-key-123',
+      ['M03_WRITE'],
+      'admin-id',
+    );
+  });
+
+  it('delegates activity reads and teacher disable with authenticated scope', async () => {
+    const listTeacherActivities = jest.fn().mockResolvedValue({ items: [] });
+    const disableTeacher = jest.fn().mockResolvedValue({ status: 'DISABLED' });
+    const module = await Test.createTestingModule({
+      controllers: [AccountsController],
+      providers: [{ provide: AccountsService, useValue: { listTeacherActivities, disableTeacher } }],
+    })
+      .overrideGuard(AuthSessionGuard)
+      .useValue({ canActivate: () => true })
+      .compile();
+    const controller = module.get(AccountsController);
+    const query = { page: 1, limit: 20 };
+    const request = {
+      auth: {
+        userAccountId: 'admin-id',
+        permissionSnapshot: { permissionCodes: ['M03_READ', 'M03_WRITE'] },
+      },
+    };
+
+    await controller.listTeacherActivities('teacher-id', query as never, request as never);
+    await controller.disableTeacher('teacher-id', request as never);
+    expect(listTeacherActivities).toHaveBeenCalledWith('teacher-id', query, ['M03_READ', 'M03_WRITE']);
+    expect(disableTeacher).toHaveBeenCalledWith('teacher-id', ['M03_READ', 'M03_WRITE'], 'admin-id');
+  });
+
   it('delegates teacher reactivation with the caller permission snapshot', async () => {
     const reactivateTeacher = jest.fn().mockResolvedValue({ status: 'ACTIVE' });
     const module = await Test.createTestingModule({
