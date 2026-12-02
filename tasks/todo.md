@@ -1,3 +1,17 @@
+# 2026-12-01 老師分頁：指定既有隔離 run
+
+- [x] 將 45 筆老師測試獨立；明確 opt-in 可用已驗證、非空的專用 run。
+- [x] 離線驗證：typecheck、Prettier、工具及 guard 單元測試共 16/16、Jest 探索及 `git diff --check` 通過。其他套件仍走原先 guard。
+- [x] 新增 `TEST_TEACHER_PAGINATION_KEEP_TEACHERS=1`：案例通過後只清理暫時管理者及其 session，保留 45 筆老師並輸出搜尋標記；未啟用或案例失敗仍清理全部 fixture。
+- [ ] 實機驗證：未連線、未執行 Jest 案例、未寫入既有資料庫。
+
+# 2026-12-01 老師清單 45 筆分頁驗收
+
+- [x] 確認 `GET /teachers` 契約、現有 fixture 與隔離 DB guard。
+- [x] 新增測試：20／20／5／0、總數與下一頁、穩定排序、空結果與無效 limit。
+- [x] 離線檢查：`npm run typecheck`、老師查詢／控制器單元測試 12/12、測試檔 Prettier 與 `git diff --check` 通過。Jest 整合設定只列舉測試檔，未連 DB。
+- [ ] 在新隔離 run 執行整合測試與清理驗證。唯讀 preflight 因既有 run `sltest-20261130141513-587aeeb9` 停止；不重用或刪除既有環境。
+
 # 2026-11-21 M02 Role Management Backend
 
 ## Goal / acceptance criteria
@@ -122,17 +136,18 @@
 
 ---
 
-# 2026-11-28 M03 Remaining REST Endpoints
+# 2026-11-29 M03 Full-Stack Remainder
 
 ## Goal / acceptance criteria
-- [ ] Implement M03-01/02 teacher list/search, M03-04 profile edit, M03-05 detail, M03-06/07 status changes, M03-08 admin password reset, invitation resend, M03-10 teacher activity summary, M03-11 delete-as-disable, and batch operations per the requirements spec.
-- [ ] Preserve the current uncommitted M03-09 work; enforce operation-level authorization, response minimization, stable bounded pagination, concurrency invariants, and durable idempotency.
-- [ ] Update OpenAPI and map applicable M03 acceptance criteria to tests; disclose any M01/M07/M09 blockers without claiming those criteria pass.
+- [ ] Complete M03-07 disable and M03-11 delete-as-disable, M03-10 privacy-safe teacher activity summaries, and M03 batch operations (1–100, all-or-none, idempotent replay), retaining previously implemented query/profile/role/reactivate/invitation/reset APIs.
+- [ ] Add a minimal reusable M07 activity-termination service using the existing schema; terminate IN_PROGRESS sessions, revoke join information, release active control leases, record the event, and preserve results/history.
+- [ ] Enforce per-operation M03 authorization, current state, last-effective-admin and role invariants, credential revocation, atomic account/role writes, and durable batch replay/mismatch semantics.
+- [ ] Update OpenAPI and map all 43 M03 Gherkin scenarios to implementation/tests or an explicitly unresolved cross-module blocker; no unsupported claims.
 
 ## Risk & rollback
-- Risk: high — account access, credential revocation, last effective system administrator, batch consistency and cross-module side effects.
-- Rollback: revert only this task's additions; do not automatically reverse deployed data or migrations.
-- No database, Docker, migration execution, email delivery, or shared environment mutations without required authorization and a fresh isolated DB preflight.
+- Risk: high — account access, credential revocation, last effective system administrator, batch consistency, activity lifecycle, and report privacy.
+- Rollback: revert only this task's code/tests/docs; do not automatically reverse deployed data or delete activities/history.
+- No database, Docker, migration execution, email delivery, or shared environment mutations. DB-backed tests require explicit user approval and a fresh isolated disposable DB preflight.
 
 ## Working notes
 - Existing dirty M03-09 changes are user work and are a protected baseline.
@@ -161,6 +176,13 @@
 - Not run: DB-backed integration tests, E2E tests, migrations and Docker operations. They need separate authorization and a fresh isolated disposable DB environment. No migration was added for this slice; the existing `EMAIL_VERIFICATION` one-time-link enum is reused.
 - Remaining acceptance work: M03-07 disable and M03-11 delete-as-disable, M03-10 activity summary, and batch operations; M07 activity termination and M09 aggregation remain unavailable for verification.
 
+## 2026-11-29 Scope and safety update
+- User selected full-stack M03 implementation and approved a minimal M07 activity lifecycle service. Worktree was clean at task start; prior M03 slices are committed baseline.
+- Normative spec contains 43 Gherkin scenarios. Existing schema already has DISABLED, login_session revocation, teaching_session, session_join_info, control_lease, activity_event_log, activity_summary, and batch_operation; avoid DDL unless a concrete deficiency is proven, and request explicit approval before schema/migration edits.
+- M03 requires ending hosted IN_PROGRESS activities while preserving results/history. Existing M07 control/answer handlers are absent, so persistence transition alone cannot establish runtime refusal of future controls/answers; record this verification limitation.
+- Batch must preserve activity endings even when account/role changes roll back. Confirm existing batch_operation payload/status can safely retain canonical request and replay outcome; if not, stop for explicit schema-change approval.
+- Backend DB-backed tests are not authorized in this task yet; test setup implicitly deploys migrations. Do not run DB/integration/Docker operations without separate approval and fresh disposable DB preflight.
+
 ## Results — invitation and reset slice (2026-11-28)
 
 - Added `POST /auth/invitation/activate`: validates a 7-day single-use invitation token and password policy, then atomically consumes the invitation, requires an enabled `TEACHER` role, sets the password hash, marks the Email verified, and transitions `INVITED` to `ACTIVE` under the shared role/account invariant lock.
@@ -176,3 +198,17 @@
 - Unit tests cover successful reactivation, absent enabled role, invalid source statuses (`ACTIVE`/`INVITED`), non-teacher scope returning not-found, permission rejection, and the absence of session-table writes. OpenAPI documents the proposed route.
 - Verification: targeted Jest — PASS, 13 suites / 100 tests; `npm run typecheck` — PASS; `npm run lint:check` — PASS; `npm run openapi:export` — PASS; `npm run openapi:client:check` — PASS; `npm run openapi:names:check` — PASS (55 rules); `git diff --check` — PASS.
 - Not run: DB-backed integration/E2E tests. Therefore, the HTTP-level and persisted-session acceptance path has not been verified against PostgreSQL. Disable/delete remain unimplemented because success requires an M07 active-activity termination contract; M03-10 aggregation and batch operations also remain blocked on M07/M09 boundaries.
+
+## 2026-11-30 Teacher creation Console diagnostics
+
+- [x] Add safe stage/reason messages without changing HTTP behavior.
+- [x] Verify offline regression tests, lint, typecheck, and diff.
+
+**Results:** `npm test -- --runInBand accounts.service.spec.ts` passed (22 tests); `npm run typecheck` and `git diff --check` passed. Targeted ESLint reported seven Prettier errors in existing activity/batch changes outside this logging patch. No DB integration or live Console repro was run.
+
+## 2026-11-30 Email outbox Console diagnostics
+
+- [x] Distinguish decrypt, SMTP, and state-write failures using fixed stage labels; preserve delivery and retry behavior.
+- [x] Verify mocked failure paths, log privacy, formatting, and diff.
+
+**Results:** Targeted Jest passed (8 tests). Targeted Prettier and `git diff --check` passed after formatting the spec. No live DB, SMTP, or service restart.

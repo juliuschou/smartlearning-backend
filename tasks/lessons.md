@@ -1,5 +1,11 @@
 # Lessons
 
+## 直接寫入的整合測試 fixture 也要符合資料庫約束
+
+- **Failure mode:** 老師分頁 fixture 初稿省略 `password_hash`，但直接以 Prisma 建立帳號時不會經過建立老師的服務。
+- **Detection signal:** `prisma/schema.prisma` 標示該欄位必填，初始 migration 另有限制雜湊長度的 CHECK。
+- **Prevention rule:** 新增直接寫入的 fixture 時，先比對 Prisma 必填欄位與 migration 的 CHECK，並讓離線編譯涵蓋整合測試檔；使用既有合成帳號的雜湊，不引入真實憑證。
+
 ## PostgreSQL 系統 schema 不應誤判為使用者資料
 
 - **Failure mode:** 新建 PostgreSQL DB 的空資料驗收查詢只排除 `pg_catalog` 與 `information_schema`，漏掉 `pg_toast` 等以 `pg_` 開頭的系統 schema，讓乾淨資料庫被錯誤判為非空。

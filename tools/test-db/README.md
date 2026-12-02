@@ -43,6 +43,20 @@ Postgres 密碼不放入容器環境或命令列。建立時由權限為 `0400` 
 
 若建立中途失敗，狀態會留為 `creating`，新 run 的資源可能部分建立；工具會保留它們供診斷，不會自動刪除。若該 run 容器仍健康，且 `resume` 的精確身分檢查與 migration 前「只有 PostgreSQL 系統 schema、沒有使用者資料表」檢查通過，可用 `npm run db:test:resume -- <run-id>` 續跑。若資料庫已改變、容器不健康或身份不符，停止並先唯讀盤點；任何移除動作都需另行授權。
 
+## 老師分頁整合測試：明確使用已有資料的專用 run
+
+此例外只適用於 45 筆老師分頁測試。須確認既有 run 為專用本機測試資料庫，且允許此測試暫時寫入及清理自己的 fixture。套件仍核對指定 run 的容器、資料卷、連線及 migration，不接受 dev、正式或共用資料庫。
+
+```sh
+RUN_ID='貼上指定的測試 run_id'
+TEST_TEACHER_PAGINATION_ALLOW_EXISTING=1 TEST_DB_RUN_ID="$RUN_ID" NODE_ENV=test \
+  npm run test:integration -- --runTestsByPath test/teacher-pagination.integration-spec.ts
+```
+
+不要在上述指令前串接 `db:test:assert-integration`：該指令及其他寫入型整合測試仍要求乾淨基線。未設定 `TEST_TEACHER_PAGINATION_ALLOW_EXISTING=1` 時，此套件也要求空基線。測試預設清理本次建立的 fixture，不寄信。
+
+若要在測試成功後保留這 45 筆老師供 UI 驗收，在同一指令加上 `TEST_TEACHER_PAGINATION_KEEP_TEACHERS=1`。暫時管理者與登入 session 仍會清理；分頁案例未通過時不保留老師。成功後可在連到同一 run 的 UI 搜尋終端機印出的標記。每次成功執行都會新增一批 45 筆；不會取代先前的批次。保留資料後，不可將此 run 當成乾淨整合測試基線。
+
 ## 手動登入 UI 的測試帳號（與自動整合測試分開）
 
 登入頁不會提供預設帳密；忘記密碼也尚未實作。`test/auth.integration-spec.ts` 的隨機帳密只在自動測試程序中短暫存在，測試後清除，不能用來手動登入。若要在瀏覽器驗證登入，請用**專用的本機 UI 測試 DB run**，建立自己知道密碼的 `TEACHER` 帳號：
