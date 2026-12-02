@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { EmailOutboxProcessor } from './email-outbox.processor';
 import { PasswordResetRepository } from './password-reset.repository';
 import { ResetMailService } from './reset-mail.service';
@@ -113,19 +114,84 @@ describe('EmailOutboxProcessor', () => {
     expect(mail.sendPasswordResetEmail).not.toHaveBeenCalled();
   });
 
-  it('schedules a retry without logging delivery secrets', async () => {
-    mail.sendPasswordResetEmail.mockRejectedValue(
-      new Error('sensitive details'),
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('schedules an SMTP retry without logging delivery secrets', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+    mail.sendPasswordResetEmail.mockRejectedValueOnce(
+      Object.assign(new Error('fake SMTP secret'), { code: 'FAKE_SECRET' }),
     );
 
     await processor.drain();
 
+    expect(warn.mock.calls).toEqual([
+      ['Email outbox delivery failed; retry scheduled; stage=smtp.'],
+    ]);
+    expect(error).not.toHaveBeenCalled();
+    expect(repository.markOutboxSent).not.toHaveBeenCalled();
     expect(repository.markOutboxFailed).toHaveBeenCalledWith({
       id: 'outbox-id',
       relatedId: 'link-id',
       claimToken: 'claim-token-id',
       attempts: 1,
-      errorCode: 'SMTP_DELIVERY_FAILED',
+      errorCode: 'FAKE_SECRET',
     });
+  });
+
+  it('logs permanent decryption failure without calling SMTP', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+    repository.claimOutboxBatch.mockResolvedValueOnce([
+      { ...job, attempts: 5 },
+    ]);
+    mail.decryptPayload.mockImplementationOnce(() => {
+      throw new Error('fake key secret', { cause: new Error('fake token') });
+    });
+
+    await processor.drain();
+
+    expect(error.mock.calls).toEqual([
+      ['Email outbox job permanently failed; stage=decrypt.'],
+    ]);
+    expect(warn).not.toHaveBeenCalled();
+    expect(mail.sendPasswordResetEmail).not.toHaveBeenCalled();
+    expect(mail.sendTeacherInvitationEmail).not.toHaveBeenCalled();
+    expect(mail.sendEmailVerificationEmail).not.toHaveBeenCalled();
+    expect(repository.markOutboxFailed).toHaveBeenCalledWith(
+      expect.objectContaining({ attempts: 5 }),
+    );
+  });
+
+  it('distinguishes a state write failure after sending from SMTP failure', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    repository.markOutboxSent.mockRejectedValueOnce(
+      new Error('fake DB secret'),
+    );
+
+    await processor.drain();
+
+    expect(mail.sendPasswordResetEmail).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls).toEqual([
+      ['Email outbox delivery failed; retry scheduled; stage=mark_sent.'],
+    ]);
+  });
+
+  it('identifies the prior stage if recording the failure also fails', async () => {
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+    mail.decryptPayload.mockImplementationOnce(() => {
+      throw new Error('fake key secret');
+    });
+    repository.markOutboxFailed.mockRejectedValueOnce(
+      new Error('fake DB secret'),
+    );
+
+    await processor.drain();
+
+    expect(error.mock.calls).toEqual([
+      ['Email outbox failure state update failed; prior_stage=decrypt.'],
+    ]);
   });
 });

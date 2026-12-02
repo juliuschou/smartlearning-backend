@@ -51,6 +51,7 @@ export class EmailOutboxProcessor implements OnModuleInit, OnModuleDestroy {
     claimToken: string;
     attempts: number;
   }): Promise<void> {
+    let stage = 'link_check';
     try {
       // 寄出前再確認連結還有效，避免已取消或已過期的信件仍送到收件者手上。
       const kind = job.purpose;
@@ -65,13 +66,16 @@ export class EmailOutboxProcessor implements OnModuleInit, OnModuleDestroy {
         });
         return;
       }
+      stage = 'decrypt';
       const payload = this.mail.decryptPayload(job, kind);
       if (kind === 'PASSWORD_RESET' && 'resetUrl' in payload) {
+        stage = 'smtp';
         await this.mail.sendPasswordResetEmail(
           payload.recipient,
           payload.resetUrl,
         );
       } else if (kind === 'TEACHER_INVITATION' && 'invitationUrl' in payload) {
+        stage = 'smtp';
         await this.mail.sendTeacherInvitationEmail(
           payload.recipient,
           payload.invitationUrl,
@@ -80,13 +84,16 @@ export class EmailOutboxProcessor implements OnModuleInit, OnModuleDestroy {
         kind === 'EMAIL_VERIFICATION' &&
         'verificationUrl' in payload
       ) {
+        stage = 'smtp';
         await this.mail.sendEmailVerificationEmail(
           payload.recipient,
           payload.verificationUrl,
         );
       } else {
+        stage = 'payload_validation';
         throw new Error('Invalid encrypted mail payload.');
       }
+      stage = 'mark_sent';
       await this.repository.markOutboxSent({
         id: job.id,
         relatedId: job.relatedId,
@@ -103,12 +110,18 @@ export class EmailOutboxProcessor implements OnModuleInit, OnModuleDestroy {
           errorCode,
         });
         if (job.attempts >= 5) {
-          this.logger.error('Email outbox job permanently failed.');
+          this.logger.error(
+            `Email outbox job permanently failed; stage=${stage}.`,
+          );
         } else {
-          this.logger.warn('Email outbox delivery failed; retry scheduled.');
+          this.logger.warn(
+            `Email outbox delivery failed; retry scheduled; stage=${stage}.`,
+          );
         }
       } catch {
-        this.logger.error('Email outbox state update failed.');
+        this.logger.error(
+          `Email outbox failure state update failed; prior_stage=${stage}.`,
+        );
       }
     }
   }
