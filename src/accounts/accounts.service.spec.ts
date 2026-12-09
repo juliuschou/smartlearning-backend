@@ -38,6 +38,7 @@ describe('AccountsService.createTeacher', () => {
     updateTeacher: jest.Mock;
     resendTeacherInvitation: jest.Mock;
     reactivateTeacher: jest.Mock;
+    activateInvitedTeacher: jest.Mock;
     disableTeacher: jest.Mock;
     listTeacherActivities: jest.Mock;
     executeTeacherBatch: jest.Mock;
@@ -75,6 +76,7 @@ describe('AccountsService.createTeacher', () => {
         accountId: 'account-1',
         status: 'ACTIVE',
       }),
+      activateInvitedTeacher: jest.fn().mockResolvedValue({ accountId: 'account-1', status: 'ACTIVE' }),
       disableTeacher: jest.fn().mockResolvedValue({
         accountId: 'account-1',
         status: 'DISABLED',
@@ -377,6 +379,17 @@ describe('AccountsService.createTeacher', () => {
     expect(repository.resendTeacherInvitation).not.toHaveBeenCalled();
   });
 
+  it('activates invited teachers only for callers with M03_WRITE', async () => {
+    await expect(
+      service.activateInvitedTeacher('account-1', ['M03_WRITE']),
+    ).resolves.toEqual({ accountId: 'account-1', status: 'ACTIVE' });
+    expect(repository.activateInvitedTeacher).toHaveBeenCalledWith('account-1');
+    await expect(
+      service.activateInvitedTeacher('account-1', ['M03_READ']),
+    ).rejects.toMatchObject({ response: { code: 'M03_PERMISSION_REQUIRED' } });
+    expect(repository.activateInvitedTeacher).toHaveBeenCalledTimes(1);
+  });
+
   it('reactivates a teacher only for callers with M03_WRITE', async () => {
     await expect(
       service.reactivateTeacher('account-1', ['M03_WRITE']),
@@ -446,6 +459,31 @@ describe('AccountsService.createTeacher', () => {
     await expect(
       service.executeTeacherBatch(input, 'valid-key-123', ['M03_READ'], adminId),
     ).rejects.toMatchObject({ response: { code: 'M03_PERMISSION_REQUIRED' } });
+  });
+
+  it('logs invitation preparation 503 safely without changing its response', async () => {
+    const log = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+    const response = {
+      code: 'AUTH_SERVICE_UNAVAILABLE',
+      message: 'Authentication service is temporarily unavailable.',
+    };
+    const failure = new ServiceUnavailableException(response, {
+      cause: new Error('fake-secret-do-not-log'),
+    });
+    invitationPreflight.mockImplementationOnce(() => { throw failure; });
+
+    try {
+      await expect(service.executeTeacherBatch(
+        { operation: 'RESEND_INVITATION', items: [{ accountId: 'account-1' }] },
+        'batch-key-123', ['M03_WRITE'], adminId,
+      )).rejects.toMatchObject({ status: 503, response });
+      expect(log.mock.calls).toEqual([[
+        'Teacher batch operation failed: stage=invitation_preparation reason=dependency_unavailable.',
+      ]]);
+      expect(repository.executeTeacherBatch).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it('requests teacher password resets without returning an account secret', async () => {

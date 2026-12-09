@@ -35,6 +35,7 @@ OpenAPI 由 NestJS `src/openapi.ts` 依執行中的 Controller decorators 動態
 - `GET /teachers`：需登入且具 `M03_READ`；支援 `search`（姓名／帳號名稱／Email）、`status`、`page`（起始值 1）、`limit`（預設 20、上限 100；offset 上限 100000）、`sortBy`（createdAt/name/accountName/email/status）及 `sortDirection`（asc/desc）。結果以排序欄位加 accountId 穩定排序，回傳 items、page、limit、totalItems、totalPages、hasNextPage；超出範圍頁碼回傳空 items。
 - `GET /teachers/{accountId}`：需 `M03_READ`；僅回傳老師管理欄位、Email 驗證狀態與角色代碼，不包含密碼雜湊、Session 或一次性憑證。不存在或非老師帳號回覆一致的 404。
 - `PATCH /teachers/{accountId}`：需 `M03_WRITE` 及 CSRF；接受 `expectedUpdatedAt` 與 name/accountName/email/phone 的部分更新。過期版本回 409；Email 或帳號名稱重複回 409；電話可傳 null 清除。
+- `POST /teachers/{accountId}/activate`：需 `M03_WRITE` 及 CSRF；僅將 `INVITED` 老師直接設為 `ACTIVE`，且必須至少有一個啟用中的固定角色。檢查與狀態更新在共用帳號／角色 invariant lock 及同一 Serializable transaction 內完成；只更新狀態與更新時間，不標記 Email 已驗證、不修改密碼／邀請連結，也不建立或變更 Session。回傳 `{accountId,status:ACTIVE}`；非 `INVITED` 或沒有啟用角色回 409。
 - `POST /teachers/{accountId}/reactivate`：需 `M03_WRITE` 及 CSRF；僅重新啟用 `DISABLED` 老師，且必須至少有一個啟用中的固定角色；檢查與狀態更新在共用帳號／角色 invariant lock 及同一 Serializable transaction 內完成。回傳 `{accountId,status:ACTIVE}`；不重建或復原任何已撤銷 Session。停用路徑暫未提供，因停用成功需先接上 M07 活動終止契約。
 - Email 變更時，系統在同一交易更新 Email、設為未驗證、建立 7 天單次連結並排入加密 outbox；7 天是本實作採用的期限，M01/M03 未另定期限。每帳號 60 秒共享郵件冷卻。需設定 `EMAIL_VERIFICATION_URL`，驗證前不得建立新登入 Session。`POST /auth/email/verify` 使用 CSRF 與一次性 token 完成驗證。
 - 分頁採頁碼／位移；預設與上限是本 API 契約，不是全專案固定設定。

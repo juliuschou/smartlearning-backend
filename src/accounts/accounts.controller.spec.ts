@@ -147,6 +147,29 @@ describe('AccountsController', () => {
     expect(disableTeacher).toHaveBeenCalledWith('teacher-id', ['M03_READ', 'M03_WRITE'], 'admin-id');
   });
 
+  it('delegates invited-teacher activation with the caller permission snapshot', async () => {
+    const activateInvitedTeacher = jest
+      .fn()
+      .mockResolvedValue({ status: 'ACTIVE' });
+    const module = await Test.createTestingModule({
+      controllers: [AccountsController],
+      providers: [
+        { provide: AccountsService, useValue: { activateInvitedTeacher } },
+      ],
+    })
+      .overrideGuard(AuthSessionGuard)
+      .useValue({ canActivate: () => true })
+      .compile();
+    const controller = module.get(AccountsController);
+    const request = {
+      auth: {
+        permissionSnapshot: { permissionCodes: ['M03_WRITE'] },
+      },
+    };
+    await controller.activateInvitedTeacher('account-id', request as never);
+    expect(activateInvitedTeacher).toHaveBeenCalledWith('account-id', ['M03_WRITE']);
+  });
+
   it('delegates teacher reactivation with the caller permission snapshot', async () => {
     const reactivateTeacher = jest.fn().mockResolvedValue({ status: 'ACTIVE' });
     const module = await Test.createTestingModule({

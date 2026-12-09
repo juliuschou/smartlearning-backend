@@ -239,6 +239,36 @@ export class AccountsController {
     );
   }
 
+  @Post(':accountId/activate')
+  @HttpCode(HttpStatus.OK)
+  @ApiHeader({ name: CSRF_HEADER_NAME, required: true })
+  @ApiOperation({ summary: '直接啟用已邀請老師帳號' })
+  @ApiResponse({
+    status: 200,
+    description: '老師狀態變更為 ACTIVE；Email 驗證及登入憑證狀態不變。',
+    schema: { example: { accountId: 'account-id', status: 'ACTIVE' } },
+  })
+  @ApiResponse({ status: 401, description: '尚未登入或登入 Session 已失效。' })
+  @ApiResponse({
+    status: 403,
+    description: '不具備 M03_WRITE 權限或 CSRF 驗證失敗。',
+  })
+  @ApiResponse({ status: 404, description: '老師不存在或不可檢視。' })
+  @ApiResponse({
+    status: 409,
+    description: '帳號狀態非 INVITED 或沒有至少一個啟用中的角色。',
+  })
+  @ApiResponse({ status: 503, description: '老師帳號服務暫時無法使用。' })
+  activateInvitedTeacher(
+    @Param('accountId', new ParseUUIDPipe()) accountId: string,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.accountsService.activateInvitedTeacher(
+      accountId,
+      request.auth.permissionSnapshot.permissionCodes,
+    );
+  }
+
   @Post(':accountId/reactivate')
   @HttpCode(HttpStatus.OK)
   @ApiHeader({ name: CSRF_HEADER_NAME, required: true })

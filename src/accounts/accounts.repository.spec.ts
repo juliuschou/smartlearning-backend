@@ -1,5 +1,7 @@
+import { Logger } from '@nestjs/common';
 import {
   AccountRoleAssignmentError,
+  TeacherBatchOperationError,
   AccountsRepository,
   TeacherEmailCooldownError,
   TeacherInvitationNotAllowedError,
@@ -300,6 +302,104 @@ describe('AccountsRepository.executeTeacherBatch idempotency', () => {
     return { repository: new AccountsRepository({ client } as never, activityLifecycle as never), client, activityLifecycle, response };
   }
 
+  it('logs a fresh transaction failure without exposing the original error', async () => {
+    const log = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+    const client = {
+      $queryRaw: jest.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'batch-id' }]),
+      $transaction: jest.fn().mockRejectedValue(new Error('fake-secret-do-not-log')),
+      $executeRaw: jest.fn().mockResolvedValue(1),
+    };
+    const repository = new AccountsRepository({ client } as never, {
+      endHostedActivitiesForBatch: jest.fn(),
+    } as never);
+    try {
+      await expect(repository.executeTeacherBatch(request)).rejects.toMatchObject({
+        statusCode: 503,
+        code: 'TEACHER_BATCH_UNAVAILABLE',
+        message: 'The batch operation could not be completed. Retry later.',
+      });
+      expect(log.mock.calls).toEqual([[
+        'Teacher batch operation failed: stage=transaction code=TEACHER_BATCH_UNAVAILABLE reason=batch_execution_failed.',
+      ]]);
+      expect(client.$executeRaw).toHaveBeenCalledTimes(1);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('casts the batch id in the DISABLE audit event JSON to avoid PostgreSQL type inference failure', async () => {
+    const batchId = '123e4567-e89b-42d3-a456-426614174002';
+    const canonicalRequest = JSON.stringify({ operation: 'DISABLE', items: request.items });
+    const client = {
+      $queryRaw: jest.fn()
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ id: batchId }]),
+      $executeRaw: jest.fn().mockResolvedValue(1),
+      $transaction: jest.fn(),
+    };
+    const transaction = {
+      $queryRaw: jest.fn()
+        .mockResolvedValueOnce([{ locked: '' }])
+        .mockResolvedValueOnce([{
+          id: batchId, status: 'SUBMITTED', createdBy: request.actorUserId,
+          payload: { request: canonicalRequest },
+        }])
+        .mockResolvedValueOnce([{
+          id: request.items[0].accountId, status: 'ACTIVE',
+        }])
+        .mockResolvedValueOnce([{
+          accountId: request.items[0].accountId,
+          roleId: 'role-teacher', roleCode: 'TEACHER', roleStatus: 'ENABLED',
+        }])
+        .mockResolvedValueOnce([{ count: 1n }]),
+      $executeRaw: jest.fn().mockResolvedValue(1),
+    };
+    client.$transaction = jest.fn((run: (tx: typeof transaction) => unknown) => run(transaction));
+    const activityLifecycle = { endHostedActivitiesForBatch: jest.fn() };
+    const repository = new AccountsRepository({ client } as never, activityLifecycle as never);
+
+    await expect(repository.executeTeacherBatch(request)).resolves.toMatchObject({
+      batchId, operation: 'DISABLE', status: 'COMPLETED', itemCount: 1,
+    });
+
+    const auditInsert = transaction.$executeRaw.mock.calls
+      .map(([query]) => query as { sql?: string; text?: string; values?: unknown[] })
+      .find((query) => `${query.sql ?? ''} ${query.text ?? ''}`.includes('INSERT INTO app.activity_event_log'));
+    expect(auditInsert).toBeDefined();
+    const auditSql = `${auditInsert?.sql ?? ''} ${auditInsert?.text ?? ''}`;
+    expect(auditSql).toMatch(/jsonb_build_object\('batchId',\s*(?:\?|\$\d+)::uuid,\s*'operation',\s*(?:\?|\$\d+)::text,\s*'itemCount',\s*(?:\?|\$\d+)::integer\)/);
+    expect(auditInsert?.values).toContain(batchId);
+  });
+
+  it('does not log a business rejection or a stored 503 replay under lock', async () => {
+    const log = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+    const canonical = JSON.stringify({ operation: 'DISABLE', items: request.items });
+    const { repository, client } = repositoryWithExisting({ request: canonical });
+    const failure = { status: 503, code: 'TEACHER_BATCH_UNAVAILABLE', message: 'Stored failure.' };
+    const transaction = {
+      $queryRaw: jest.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([{
+        id: 'batch-id', status: 'FAILED', createdBy: request.actorUserId,
+        payload: { request: canonical, failure },
+      }]),
+    };
+    const executeRaw = jest.fn().mockResolvedValue(0);
+    Object.assign(client, { $executeRaw: executeRaw });
+    client.$transaction.mockImplementationOnce((run) => run(transaction));
+    try {
+      await expect(repository.executeTeacherBatch(request)).rejects.toMatchObject({
+        statusCode: failure.status, code: failure.code, message: failure.message,
+      });
+      client.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'batch-id' }]);
+      client.$transaction.mockRejectedValueOnce(new TeacherBatchOperationError(
+        'TEACHER_BATCH_STATE_CONFLICT', 'Only active teachers can be disabled.', 409,
+      ));
+      await expect(repository.executeTeacherBatch(request)).rejects.toMatchObject({ statusCode: 409 });
+      expect(log).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it('replays the stored response for the same actor and canonical request', async () => {
     const canonical = JSON.stringify({ operation: 'DISABLE', items: request.items });
     const { repository, client, activityLifecycle, response } = repositoryWithExisting({ request: canonical, response: {
@@ -425,6 +525,92 @@ describe('AccountsRepository.disableTeacher', () => {
     activityLifecycle.endHostedActivitiesInTransaction.mockRejectedValue(new Error('activity end failed'));
     await expect(repository.disableTeacher({ accountId, actorUserId: actorId })).rejects.toThrow('activity end failed');
     expect(executeRaw).not.toHaveBeenCalled();
+  });
+});
+
+describe('AccountsRepository.activateInvitedTeacher', () => {
+  const accountId = '123e4567-e89b-42d3-a456-426614174000';
+
+  function createRepository(
+    account: { status: string; isTeacher: boolean; hasEffectiveRole: boolean },
+    updated = 1,
+  ) {
+    const queryRaw = jest
+      .fn()
+      .mockResolvedValueOnce([{ locked: '' }])
+      .mockResolvedValueOnce([account]);
+    const executeRaw = jest.fn().mockResolvedValue(updated);
+    const transaction = { $queryRaw: queryRaw, $executeRaw: executeRaw };
+    const client = {
+      $transaction: jest.fn((callback: (tx: typeof transaction) => unknown) =>
+        callback(transaction),
+      ),
+    };
+    return {
+      repository: new AccountsRepository({ client } as never, {} as never),
+      queryRaw,
+      executeRaw,
+    };
+  }
+
+  it('activates an invited teacher by changing status only', async () => {
+    const { repository, queryRaw, executeRaw } = createRepository({
+      status: 'INVITED',
+      isTeacher: true,
+      hasEffectiveRole: true,
+    });
+    await expect(repository.activateInvitedTeacher(accountId)).resolves.toEqual({
+      accountId,
+      status: 'ACTIVE',
+    });
+    expect(queryRaw).toHaveBeenCalledTimes(2);
+    const update = executeRaw.mock.calls[0][0] as {
+      sql?: string;
+      text?: string;
+      values?: unknown[];
+    };
+    const sql = `${update.sql ?? ''} ${update.text ?? ''}`;
+    expect(sql).toContain("status = 'ACTIVE'");
+    expect(sql).toContain("status = 'INVITED'");
+    expect(sql).not.toContain('email_verified');
+    expect(sql).not.toContain('login_session');
+    expect(update.values).toContain(accountId);
+  });
+
+  it('requires an enabled role and current INVITED status', async () => {
+    for (const account of [
+      { status: 'INVITED', isTeacher: true, hasEffectiveRole: false },
+      { status: 'ACTIVE', isTeacher: true, hasEffectiveRole: true },
+      { status: 'DISABLED', isTeacher: true, hasEffectiveRole: true },
+    ]) {
+      const { repository, executeRaw } = createRepository(account);
+      await expect(repository.activateInvitedTeacher(accountId)).rejects.toMatchObject({
+        code: account.hasEffectiveRole
+          ? 'TEACHER_ACTIVATION_NOT_ALLOWED'
+          : 'TEACHER_EFFECTIVE_ROLE_REQUIRED',
+      });
+      expect(executeRaw).not.toHaveBeenCalled();
+    }
+  });
+
+  it('rejects a non-teacher and detects a concurrent status change', async () => {
+    const notTeacher = createRepository({
+      status: 'INVITED',
+      isTeacher: false,
+      hasEffectiveRole: true,
+    });
+    await expect(
+      notTeacher.repository.activateInvitedTeacher(accountId),
+    ).rejects.toBeInstanceOf(TeacherNotFoundError);
+    const conflict = createRepository(
+      { status: 'INVITED', isTeacher: true, hasEffectiveRole: true },
+      0,
+    );
+    await expect(
+      conflict.repository.activateInvitedTeacher(accountId),
+    ).rejects.toMatchObject({
+      code: 'TEACHER_STATUS_TRANSITION_CONFLICT',
+    });
   });
 });
 

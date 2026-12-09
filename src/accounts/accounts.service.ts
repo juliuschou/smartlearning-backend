@@ -25,6 +25,7 @@ import {
   TeacherEmailConflictError,
   TeacherEmailCooldownError,
   TeacherInvitationNotAllowedError,
+  TeacherActivationError,
   TeacherDeactivationError,
   TeacherBatchOperationError,
   TeacherBatchResult,
@@ -308,6 +309,28 @@ export class AccountsService {
     }
   }
 
+  async activateInvitedTeacher(
+    accountId: string,
+    permissionCodes: string[],
+  ): Promise<{ accountId: string; status: 'ACTIVE' }> {
+    if (!permissionCodes.includes(TEACHER_MANAGE_PERMISSION)) {
+      throw this.permissionRequired();
+    }
+    try {
+      return await this.repository.activateInvitedTeacher(accountId);
+    } catch (error) {
+      if (error instanceof TeacherNotFoundError) throw this.teacherNotFound();
+      if (error instanceof TeacherActivationError) {
+        throw new ConflictException({
+          code: error.code,
+          message: error.message,
+        });
+      }
+      this.logger.error('Teacher invited-account activation failed.');
+      throw this.serviceUnavailable();
+    }
+  }
+
   async reactivateTeacher(
     accountId: string,
     permissionCodes: string[],
@@ -382,23 +405,35 @@ export class AccountsService {
       mailPayload: EncryptedMailPayload;
     }> = [];
     if (input.operation === 'RESEND_INVITATION') {
-      this.mail.assertTeacherInvitationConfiguration();
-      for (const item of input.items) {
-        const teacher = await this.repository.findTeacher(item.accountId);
-        if (!teacher) throw this.teacherNotFound();
-        const token = this.security.createOneTimeCredential();
-        const expiresAt = new Date(
-          Date.now() + INVITATION_VALIDITY_DAYS * 24 * 60 * 60 * 1000,
-        );
-        invitationMaterials.push({
-          accountId: item.accountId,
-          tokenHash: this.security.hashOneTimeCredential(token),
-          expiresAt,
-          mailPayload: this.mail.encryptPayload({
-            recipient: teacher.email.trim().toLowerCase(),
-            invitationUrl: this.buildInvitationUrl(token),
-          }),
-        });
+      try {
+        this.mail.assertTeacherInvitationConfiguration();
+        for (const item of input.items) {
+          const teacher = await this.repository.findTeacher(item.accountId);
+          if (!teacher) throw this.teacherNotFound();
+          const token = this.security.createOneTimeCredential();
+          const expiresAt = new Date(
+            Date.now() + INVITATION_VALIDITY_DAYS * 24 * 60 * 60 * 1000,
+          );
+          invitationMaterials.push({
+            accountId: item.accountId,
+            tokenHash: this.security.hashOneTimeCredential(token),
+            expiresAt,
+            mailPayload: this.mail.encryptPayload({
+              recipient: teacher.email.trim().toLowerCase(),
+              invitationUrl: this.buildInvitationUrl(token),
+            }),
+          });
+        }
+      } catch (error) {
+        if (
+          error instanceof HttpException &&
+          error.getStatus() === HttpStatus.SERVICE_UNAVAILABLE
+        ) {
+          this.logger.error(
+            'Teacher batch operation failed: stage=invitation_preparation reason=dependency_unavailable.',
+          );
+        }
+        throw error;
       }
     }
 

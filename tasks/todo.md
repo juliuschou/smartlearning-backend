@@ -212,3 +212,20 @@
 - [x] Verify mocked failure paths, log privacy, formatting, and diff.
 
 **Results:** Targeted Jest passed (8 tests). Targeted Prettier and `git diff --check` passed after formatting the spec. No live DB, SMTP, or service restart.
+
+## 2026-12-02 Teacher batch 503 diagnostics
+
+- [x] Add offline regression coverage and confirm failure before the fix.
+- [x] Log fresh batch 503s safely; preserve HTTP responses, replay, and 4xx behavior.
+- [x] Verify targeted Jest, typecheck, and diff without connecting to a database.
+
+**Results:** `npm test -- --runInBand src/accounts/accounts.repository.spec.ts src/accounts/accounts.service.spec.ts` reproduced two missing-log failures before the fix; after the fix all 44 tests passed. `npm run typecheck` and `git diff --check` passed. No live server or DB integration run; no migration needed.
+
+## 2026-12-02 M03-06 direct activation
+
+- [x] Add regression tests for an authorized direct activation from INVITED, status-only persistence, and UI feedback.
+- [x] Implement `POST /teachers/{accountId}/activate` without changing invitation activation or disabled-account reactivation.
+- [x] Run backend and frontend focused tests, typechecks, lint, OpenAPI checks, and inspect both repository diffs.
+- [x] Record verification boundaries; no database or live service operations.
+
+**Results:** Backend focused Jest passed (3 suites / 57 tests) and `npm run typecheck` passed. Backend OpenAPI export, client check, and glossary-name check passed (55 rules). Frontend focused Vitest passed (2 files / 29 tests), `npm run typecheck`, and targeted ESLint passed. Backend targeted ESLint reported 221 `prettier/prettier` violations across the six pre-existing account source/spec files; no other lint rule failed. Avoided whole-file formatting to prevent unrelated churn. `git diff --check` passed in both repositories. No DB, migration, container, or service operations; persisted behavior remains unverified against PostgreSQL.

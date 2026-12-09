@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma-app/client';
 import { PrismaService } from '../database/prisma.service';
 import { EncryptedMailPayload } from '../auth/reset-mail.service';
@@ -87,6 +87,8 @@ const TEACHER_SORT_SQL: Record<TeacherSortField, string> = {
 
 @Injectable()
 export class AccountsRepository {
+  private readonly logger = new Logger(AccountsRepository.name);
+
   constructor(
     private readonly prismaService: PrismaService,
     private readonly activityLifecycle: TeacherActivityLifecycleRepository,
@@ -514,6 +516,70 @@ export class AccountsRepository {
       ORDER BY assigned_role.role_code
     `);
     return { ...account, roleCodes: assignments.map((item) => item.roleCode) };
+  }
+
+  async activateInvitedTeacher(
+    accountId: string,
+  ): Promise<{ accountId: string; status: 'ACTIVE' }> {
+    return this.prismaService.client.$transaction(
+      async (transaction) => {
+        await lockRoleIntegrityInvariants(transaction);
+        const accounts = await transaction.$queryRaw<
+          Array<{
+            status: string;
+            isTeacher: boolean;
+            hasEffectiveRole: boolean;
+          }>
+        >(Prisma.sql`
+          SELECT account.status::text AS status,
+            EXISTS (
+              SELECT 1 FROM app.user_role AS assignment
+              JOIN app.role AS assigned_role ON assigned_role.id = assignment.role_id
+              WHERE assignment.user_account_id = account.id
+                AND assigned_role.role_code = 'TEACHER'
+            ) AS "isTeacher",
+            EXISTS (
+              SELECT 1 FROM app.user_role AS assignment
+              JOIN app.role AS assigned_role ON assigned_role.id = assignment.role_id
+              WHERE assignment.user_account_id = account.id
+                AND assigned_role.status = 'ENABLED'::app.role_status_e
+                AND assigned_role.role_code IN ('SYSTEM_ADMIN', 'TEACHER')
+            ) AS "hasEffectiveRole"
+          FROM app.user_account AS account
+          WHERE account.id = ${accountId}::uuid
+          FOR UPDATE
+        `);
+        const account = accounts[0];
+        if (!account?.isTeacher) throw new TeacherNotFoundError();
+        if (account.status !== 'INVITED') {
+          throw new TeacherActivationError(
+            'TEACHER_ACTIVATION_NOT_ALLOWED',
+            'Only invited teachers can be activated directly.',
+          );
+        }
+        if (!account.hasEffectiveRole) {
+          throw new TeacherActivationError(
+            'TEACHER_EFFECTIVE_ROLE_REQUIRED',
+            'A teacher must have at least one enabled role before activation.',
+          );
+        }
+        const updated = await transaction.$executeRaw(Prisma.sql`
+          UPDATE app.user_account
+          SET status = 'ACTIVE'::app.user_status_e,
+              updated_at = statement_timestamp()
+          WHERE id = ${accountId}::uuid
+            AND status = 'INVITED'::app.user_status_e
+        `);
+        if (updated !== 1) {
+          throw new TeacherActivationError(
+            'TEACHER_STATUS_TRANSITION_CONFLICT',
+            'The teacher status changed. Refresh and retry.',
+          );
+        }
+        return { accountId, status: 'ACTIVE' };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
   }
 
   async reactivateTeacher(
@@ -1133,6 +1199,7 @@ export class AccountsRepository {
       }
     }
 
+    let stage: 'activity_cleanup' | 'transaction' = 'activity_cleanup';
     try {
       if (input.operation === 'DISABLE') {
         for (const item of items) {
@@ -1143,6 +1210,7 @@ export class AccountsRepository {
           });
         }
       }
+      stage = 'transaction';
       return await this.prismaService.client.$transaction(
         async (transaction) => {
           await lockRoleIntegrityInvariants(transaction);
@@ -1317,7 +1385,7 @@ export class AccountsRepository {
               VALUES (
                 ${input.actorUserId}::uuid,
                 'ACCOUNT_BATCH'::app.event_kind_e,
-                jsonb_build_object('batchId', ${batchId}, 'operation', ${input.operation}, 'itemCount', ${items.length}),
+                jsonb_build_object('batchId', ${batchId}::uuid, 'operation', ${input.operation}::text, 'itemCount', ${items.length}::integer),
                 ${`teacher-batch:${input.idempotencyKey}:account-event`}
               )
               ON CONFLICT (idempotency_key) DO NOTHING
@@ -1346,6 +1414,19 @@ export class AccountsRepository {
       const failure = error instanceof TeacherBatchOperationError
         ? error
         : new TeacherBatchOperationError('TEACHER_BATCH_UNAVAILABLE', 'The batch operation could not be completed. Retry later.', 503);
+      if (
+        failure.statusCode === 503 &&
+        !(failure instanceof ReplayedTeacherBatchOperationError)
+      ) {
+        const code =
+          failure.code === 'INVITATION_MATERIAL_MISSING' ||
+          failure.code === 'INVITATION_QUEUE_FAILED'
+            ? failure.code
+            : 'TEACHER_BATCH_UNAVAILABLE';
+        this.logger.error(
+          `Teacher batch operation failed: stage=${stage} code=${code} reason=batch_execution_failed.`,
+        );
+      }
       await this.persistBatchFailure(batchId, canonicalRequest, failure);
       throw failure;
     }
@@ -1385,7 +1466,7 @@ export class AccountsRepository {
     }
     if (batch.status === 'FAILED' && payload.failure && typeof payload.failure === 'object' && !Array.isArray(payload.failure)) {
       const failure = payload.failure as Record<string, Prisma.JsonValue>;
-      throw new TeacherBatchOperationError(
+      throw new ReplayedTeacherBatchOperationError(
         String(failure.code),
         String(failure.message),
         Number(failure.status) as 400 | 403 | 404 | 409 | 429 | 503,
@@ -1516,12 +1597,21 @@ export class TeacherBatchOperationError extends Error {
   }
 }
 
+// A stored failure can also be replayed from inside the execution transaction.
+class ReplayedTeacherBatchOperationError extends TeacherBatchOperationError {}
+
 export class TeacherNotFoundError extends Error {}
 export class TeacherVersionConflictError extends Error {}
 export class TeacherEmailConflictError extends Error {}
 export class TeacherAccountNameConflictError extends Error {}
 export class TeacherEmailCooldownError extends Error {}
 export class TeacherInvitationNotAllowedError extends Error {}
+
+export class TeacherActivationError extends Error {
+  constructor(readonly code: string, message: string) {
+    super(message);
+  }
+}
 
 export class TeacherReactivationError extends Error {
   constructor(
