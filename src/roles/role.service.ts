@@ -8,11 +8,12 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma-app/client';
 import { ROLE_CODES, RoleCode, RoleStatus } from './role.dto';
+import { MODULE_PERMISSION_CODES } from '../permissions/permission-action-map';
 import { PermissionSummaryService } from '../permissions/permission-summary.service';
 import { RoleRepository } from './role.repository';
 
-export const ROLE_VIEW_PERMISSION = 'M02_READ';
-export const ROLE_STATUS_PERMISSION = 'M02_WRITE';
+export const ROLE_VIEW_PERMISSION = MODULE_PERMISSION_CODES.M02_READ;
+export const ROLE_STATUS_PERMISSION = MODULE_PERMISSION_CODES.M02_WRITE;
 
 @Injectable()
 export class RoleService {

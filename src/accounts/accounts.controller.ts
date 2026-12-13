@@ -149,7 +149,10 @@ export class AccountsController {
   @ApiResponse({ status: 201, type: CreateTeacherResponseDto })
   @ApiResponse({ status: 400, description: '欄位缺漏或格式不符合規則。' })
   @ApiResponse({ status: 401, description: '尚未登入或登入 Session 已失效。' })
-  @ApiResponse({ status: 403, description: '不具備 M04 老師帳號建立權限。' })
+  @ApiResponse({
+    status: 403,
+    description: '不具備 M03_WRITE 老師帳號建立權限。',
+  })
   @ApiResponse({
     status: 409,
     description: 'Email 或帳號名稱與既有帳號重複（不分大小寫）。',
@@ -175,7 +178,8 @@ export class AccountsController {
   @ApiHeader({
     name: 'Idempotency-Key',
     required: true,
-    description: '同一操作者重送時沿用相同識別碼；相同內容回放原結果，不同內容回傳 409。',
+    description:
+      '同一操作者重送時沿用相同識別碼；相同內容回放原結果，不同內容回傳 409。',
   })
   @ApiBody({ type: TeacherBatchRequestDto })
   @ApiOperation({
@@ -184,13 +188,25 @@ export class AccountsController {
       '支援 ENABLE（重新啟用）、DISABLE、RESEND_INVITATION、ASSIGN_ROLES。帳號／角色異動與批次結果同一交易提交；停用涉及的活動先由 M07 逐場不可逆結束，若之後批次失敗，已結束活動保留結束狀態。邀請郵件僅排入加密 outbox。',
   })
   @ApiResponse({ status: 200, type: TeacherBatchResponseDto })
-  @ApiResponse({ status: 400, description: '批次大小、操作欄位或冪等識別碼不符合規則。' })
+  @ApiResponse({
+    status: 400,
+    description: '批次大小、操作欄位或冪等識別碼不符合規則。',
+  })
   @ApiResponse({ status: 401, description: '尚未登入或登入 Session 已失效。' })
-  @ApiResponse({ status: 403, description: '不具備 M03_WRITE 權限或不得自我升權。' })
+  @ApiResponse({
+    status: 403,
+    description: '不具備 M03_WRITE 權限或不得自我升權。',
+  })
   @ApiResponse({ status: 404, description: '老師或角色不存在。' })
-  @ApiResponse({ status: 409, description: '帳號狀態、角色完整性、最後管理者或冪等識別碼衝突。' })
+  @ApiResponse({
+    status: 409,
+    description: '帳號狀態、角色完整性、最後管理者或冪等識別碼衝突。',
+  })
   @ApiResponse({ status: 429, description: '邀請郵件仍在 60 秒寄送冷卻時間。' })
-  @ApiResponse({ status: 503, description: '必要帳號、活動或郵件服務暫時無法完成批次。' })
+  @ApiResponse({
+    status: 503,
+    description: '必要帳號、活動或郵件服務暫時無法完成批次。',
+  })
   executeTeacherBatch(
     @Body() body: TeacherBatchRequestDto,
     @Headers('idempotency-key') idempotencyKey: string,
@@ -224,10 +240,19 @@ export class AccountsController {
     },
   })
   @ApiResponse({ status: 401, description: '尚未登入或登入 Session 已失效。' })
-  @ApiResponse({ status: 403, description: '不具備 M03_WRITE 權限或 CSRF 驗證失敗。' })
+  @ApiResponse({
+    status: 403,
+    description: '不具備 M03_WRITE 權限或 CSRF 驗證失敗。',
+  })
   @ApiResponse({ status: 404, description: '老師不存在或不可檢視。' })
-  @ApiResponse({ status: 409, description: '帳號狀態不符或不得停用最後一位有效系統管理者。' })
-  @ApiResponse({ status: 503, description: '停用、憑證撤銷或活動結束服務暫時無法使用。' })
+  @ApiResponse({
+    status: 409,
+    description: '帳號狀態不符或不得停用最後一位有效系統管理者。',
+  })
+  @ApiResponse({
+    status: 503,
+    description: '停用、憑證撤銷或活動結束服務暫時無法使用。',
+  })
   disableTeacher(
     @Param('accountId', new ParseUUIDPipe()) accountId: string,
     @Req() request: AuthenticatedRequest,

@@ -12,6 +12,7 @@ import {
 import { randomBytes } from 'node:crypto';
 import * as argon2 from 'argon2';
 import { PasswordResetService } from '../auth/password-reset.service';
+import { MODULE_PERMISSION_CODES } from '../permissions/permission-action-map';
 import { Prisma } from '../../generated/prisma-app/client';
 import { AuthSecurityService } from '../auth/auth-security.service';
 import {
@@ -43,8 +44,8 @@ import {
   UpdateTeacherRolesDto,
 } from './update-teacher-roles.dto';
 
-export const TEACHER_READ_PERMISSION = 'M03_READ';
-export const TEACHER_MANAGE_PERMISSION = 'M03_WRITE';
+export const TEACHER_READ_PERMISSION = MODULE_PERMISSION_CODES.M03_READ;
+export const TEACHER_MANAGE_PERMISSION = MODULE_PERMISSION_CODES.M03_WRITE;
 export const INVITATION_VALIDITY_DAYS = 7;
 export const EMAIL_VERIFICATION_VALIDITY_DAYS = 7;
 export const TEACHER_MAX_OFFSET = 100_000;
@@ -357,7 +358,11 @@ export class AccountsService {
     accountId: string,
     permissionCodes: string[],
     actorUserId: string,
-  ): Promise<{ accountId: string; status: 'DISABLED'; endedSessionIds: string[] }> {
+  ): Promise<{
+    accountId: string;
+    status: 'DISABLED';
+    endedSessionIds: string[];
+  }> {
     if (!permissionCodes.includes(TEACHER_MANAGE_PERMISSION)) {
       throw this.permissionRequired();
     }
@@ -366,7 +371,10 @@ export class AccountsService {
     } catch (error) {
       if (error instanceof TeacherNotFoundError) throw this.teacherNotFound();
       if (error instanceof TeacherDeactivationError) {
-        throw new ConflictException({ code: error.code, message: error.message });
+        throw new ConflictException({
+          code: error.code,
+          message: error.message,
+        });
       }
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -374,7 +382,8 @@ export class AccountsService {
       ) {
         throw new ServiceUnavailableException({
           code: 'TEACHER_DEACTIVATION_RETRY_REQUIRED',
-          message: 'The teacher could not be disabled right now. Refresh and retry.',
+          message:
+            'The teacher could not be disabled right now. Refresh and retry.',
         });
       }
       this.logger.error('Teacher deactivation failed.');

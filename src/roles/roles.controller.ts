@@ -40,7 +40,7 @@ export class RolesController {
   @ApiOperation({ summary: '查詢 V1 固定角色清單' })
   @ApiResponse({ status: 200, type: RoleResponseDto, isArray: true })
   @ApiResponse({ status: 401, description: '尚未登入或登入 Session 已失效。' })
-  @ApiResponse({ status: 403, description: '不具備 M04 角色檢視權限。' })
+  @ApiResponse({ status: 403, description: '不具備 M02_READ 角色檢視權限。' })
   @ApiResponse({ status: 503, description: '角色資料服務暫時無法使用。' })
   list(@Req() request: AuthenticatedRequest) {
     return this.roleService.list(
@@ -52,7 +52,7 @@ export class RolesController {
   @ApiOperation({ summary: '查詢角色明細與目前功能授權摘要' })
   @ApiResponse({ status: 200, type: RoleDetailResponseDto })
   @ApiResponse({ status: 401, description: '尚未登入或登入 Session 已失效。' })
-  @ApiResponse({ status: 403, description: '不具備 M04 角色檢視權限。' })
+  @ApiResponse({ status: 403, description: '不具備 M02_READ 角色檢視權限。' })
   @ApiResponse({ status: 404, description: '角色不存在。' })
   @ApiResponse({
     status: 503,
@@ -100,7 +100,10 @@ export class RolesController {
   })
   @ApiResponse({ status: 400, description: '角色狀態格式不正確。' })
   @ApiResponse({ status: 401, description: '尚未登入或登入 Session 已失效。' })
-  @ApiResponse({ status: 403, description: '不具備 M04 角色狀態維護權限。' })
+  @ApiResponse({
+    status: 403,
+    description: '不具備 M02_WRITE 角色狀態維護權限。',
+  })
   @ApiResponse({ status: 404, description: '角色不存在。' })
   @ApiResponse({
     status: 409,
