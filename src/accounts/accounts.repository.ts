@@ -566,6 +566,7 @@ export class AccountsRepository {
         const updated = await transaction.$executeRaw(Prisma.sql`
           UPDATE app.user_account
           SET status = 'ACTIVE'::app.user_status_e,
+              email_verified = TRUE,
               updated_at = statement_timestamp()
           WHERE id = ${accountId}::uuid
             AND status = 'INVITED'::app.user_status_e
@@ -633,6 +634,7 @@ export class AccountsRepository {
         const updated = await transaction.$executeRaw(Prisma.sql`
           UPDATE app.user_account
           SET status = 'ACTIVE'::app.user_status_e,
+              email_verified = TRUE,
               updated_at = statement_timestamp()
           WHERE id = ${accountId}::uuid
             AND status = 'DISABLED'::app.user_status_e

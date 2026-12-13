@@ -553,7 +553,7 @@ describe('AccountsRepository.activateInvitedTeacher', () => {
     };
   }
 
-  it('activates an invited teacher by changing status only', async () => {
+  it('activates an invited teacher and marks the email as verified', async () => {
     const { repository, queryRaw, executeRaw } = createRepository({
       status: 'INVITED',
       isTeacher: true,
@@ -572,7 +572,7 @@ describe('AccountsRepository.activateInvitedTeacher', () => {
     const sql = `${update.sql ?? ''} ${update.text ?? ''}`;
     expect(sql).toContain("status = 'ACTIVE'");
     expect(sql).toContain("status = 'INVITED'");
-    expect(sql).not.toContain('email_verified');
+    expect(sql).toContain('email_verified = TRUE');
     expect(sql).not.toContain('login_session');
     expect(update.values).toContain(accountId);
   });
@@ -670,6 +670,9 @@ describe('AccountsRepository.reactivateTeacher', () => {
     };
     expect(`${update.sql ?? ''} ${update.text ?? ''}`).toContain(
       "status = 'ACTIVE'",
+    );
+    expect(`${update.sql ?? ''} ${update.text ?? ''}`).toContain(
+      'email_verified = TRUE',
     );
     expect(update.values).toContain(accountId);
     expect(`${update.sql ?? ''} ${update.text ?? ''}`).not.toContain(
