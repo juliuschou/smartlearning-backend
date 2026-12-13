@@ -1,3 +1,44 @@
+# 2026-12-09 M04 Role–Permission Mapping Backend
+
+## Goal / acceptance criteria
+- [x] Add a versioned permission catalog with module classification, enabled/assignable status, and disabled P1 permission; seed only spec-approved default mappings.
+- [x] Add authenticated M04 catalog and full fixed-role mapping queries, then an atomic full-set replacement endpoint with strict DTO validation and last-write-wins semantics.
+- [x] Protect the last effective SYSTEM_ADMIN retaining M04_WRITE and M03_WRITE; serialize mapping changes with role/account invariant writers.
+- [x] Preserve login-time permission snapshots for ordinary mapping changes and keep account/role disable revocation behavior intact (existing behavior retained; integration scenario added).
+- [x] Update OpenAPI and tests; add an API/Action authorization inventory for current M02–M04 handlers and document that future module routes need entries when implemented.
+
+## Risk & rollback
+- Risk: high — authorization, role-permission data integrity, concurrent last-admin protection.
+- Rollback: revert this feature's application/docs/tests; keep additive migration seed rows in place; no destructive migration or automatic DB rollback.
+- No Docker, database, migration deployment, or DB integration tests without separate explicit authorization and fresh disposable DB preflight.
+
+## Working notes
+- M04 spec decisions are authoritative: fixed roles, full-set atomic replacement, last-write-wins, multi-role union, snapshot-on-login, and disabled P1.
+- `permission`, `role_permission` and composite key already exist; do not alter schema without evidence.
+- Existing M02 role lifecycle remains M02; M04 catalog/mapping writes use M04_READ/M04_WRITE.
+- Existing invariant advisory lock currently documents account/role/assignment writers; extend its predicate protection to ROLE_PERMISSION changes and ensure every competing writer that affects the required capability is serialized.
+
+## Steps
+- [x] Reconcile current catalog/migration contents against M04 default matrix and select only supported, documented V1 module permissions; use `ORGANIZATION_COMPETITION_MANAGE` for P1 per the user's decision.
+- [x] Implement catalog metadata + additive idempotent migration and unit tests for catalog mapping.
+- [x] Implement complete catalog/mapping read API and Swagger contract.
+- [x] Implement M04 full-set update with atomic validation/write, shared lock, last-admin post-state guard, and unit tests.
+- [x] Add disposable-DB integration scenarios for M04 seed, API authorization, all-or-nothing validation, and login snapshots; execution still requires fresh DB authorization.
+- [x] Run targeted tests, typecheck/build, scoped ESLint, OpenAPI export and glossary-name validation; full lint status recorded below.
+- [x] Record Results and unresolved scope.
+
+## Results — 2026-12-10
+
+- Implemented the M04 permission catalog, role mapping read/replace API, atomic repository updates, last-effective-admin invariant, shared API/Action permission inventory, additive seed migration, and focused unit/integration coverage.
+- Targeted unit tests: PASS — 4 suites / 25 tests. Existing M02/M03 authorization regression tests: PASS — 2 suites / 32 tests.
+- `npm run typecheck`: PASS. `npm run build`: PASS. `npx eslint` on all M04-changed TypeScript source/spec files: PASS (no diagnostics). Targeted Prettier check and `git diff --check`: PASS.
+- `npm run openapi:export` and `npm run openapi:names:check`: PASS (55 GLOSSARY rules); verified the three `/permissions` endpoints in exported OpenAPI.
+- `npm run lint:check` (whole repository): FAIL due to existing Prettier violations in unrelated account spec files; scoped ESLint for changed M04 files passes. Whole-repository formatting is not applied to avoid unrelated churn.
+- Not run: DB-backed integration tests, migrations, Docker, or database operations. They require explicit authorization and a newly created isolated disposable DB environment; the M04 integration scenarios are authored but remain unverified against PostgreSQL.
+- Residual scope: API/Action mapping inventory covers existing M02–M04 handlers only; catalog entries for future modules do not claim those routes/actions are implemented or protected.
+
+---
+
 # 2026-12-01 老師分頁：指定既有隔離 run
 
 - [x] 將 45 筆老師測試獨立；明確 opt-in 可用已驗證、非空的專用 run。
