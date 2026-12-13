@@ -31,6 +31,7 @@ import { AuthSecurityService } from './auth-security.service';
 import { LoginDto } from './login.dto';
 import {
   ChangeOwnPasswordDto,
+  LoginSessionResponseDto,
   OwnProfileResponseDto,
   UpdateOwnProfileDto,
 } from './account.dto';
@@ -161,11 +162,11 @@ export class AuthController {
   @Get('login-session')
   @UseGuards(AuthSessionGuard)
   @ApiCookieAuth('sessionCookie')
-  @ApiOperation({ summary: '驗證目前的登入 Session' })
+  @ApiOperation({ summary: '驗證目前的登入 Session 並取得權限快照' })
   @ApiResponse({
     status: 200,
-    description: '目前的登入 Session 有效。',
-    schema: { example: { authenticated: true } },
+    description: '目前的登入 Session 有效；回覆附帶 Session 權限快照。',
+    type: LoginSessionResponseDto,
   })
   @ApiResponse({
     status: 401,
@@ -175,8 +176,9 @@ export class AuthController {
     status: 503,
     description: '驗證服務目前無法使用。',
   })
-  validateSession(): { authenticated: true } {
-    return { authenticated: true };
+  validateSession(@Req() request: AuthenticatedRequest): LoginSessionResponseDto {
+    const { roleCodes, permissionCodes } = request.auth.permissionSnapshot;
+    return { authenticated: true, roleCodes, permissionCodes };
   }
 
   @Get('me')

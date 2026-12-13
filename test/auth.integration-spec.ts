@@ -132,9 +132,22 @@ describe('Checkpoint B PostgreSQL authentication acceptance', () => {
     });
     expect(savedSession?.token_hash).not.toBe(sessionCookie);
 
-    await client
-      .get('/auth/login-session')
-      .expect(200, { authenticated: true });
+    const loginSession = await client.get('/auth/login-session').expect(200);
+    expect(loginSession.body).toEqual({
+      authenticated: true,
+      roleCodes: ['TEACHER'],
+      permissionCodes: [
+        'M05_READ',
+        'M05_WRITE',
+        'M06_READ',
+        'M06_WRITE',
+        'M07_READ',
+        'M07_WRITE',
+        'M09_READ',
+        'M11_READ',
+        'M11_WRITE',
+      ],
+    });
     await client
       .post('/auth/logout')
       .set('Origin', origin)

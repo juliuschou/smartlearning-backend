@@ -168,7 +168,7 @@ describe('AuthController', () => {
     );
   });
 
-  it('returns only authentication state from the session validation endpoint', async () => {
+  it('returns authentication state with the session permission snapshot', async () => {
     const response = await request(app.getHttpServer())
       .get('/auth/login-session')
       .set('Cookie', 'sl_session=valid-session-credential')
@@ -176,7 +176,11 @@ describe('AuthController', () => {
     expect(authService.validateSession).toHaveBeenCalledWith(
       'valid-session-credential',
     );
-    expect(response.body).toEqual({ authenticated: true });
+    expect(response.body).toEqual({
+      authenticated: true,
+      roleCodes: [],
+      permissionCodes: [],
+    });
   });
 
   it('reads and updates only the authenticated account profile', async () => {

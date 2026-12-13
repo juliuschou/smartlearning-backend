@@ -90,3 +90,25 @@ export class OwnProfileResponseDto {
   @ApiPropertyOptional({ example: '+886912345678', nullable: true })
   phone!: string | null;
 }
+
+/** 登入 Session 驗證回覆：附帶 Session 權限快照中的角色與權限代碼。 */
+export class LoginSessionResponseDto {
+  @ApiProperty({ example: true, enum: [true] })
+  authenticated!: true;
+
+  @ApiProperty({
+    description: 'Session 權限快照中的角色代碼。',
+    example: ['SYSTEM_ADMIN'],
+    isArray: true,
+    type: String,
+  })
+  roleCodes!: string[];
+
+  @ApiProperty({
+    description: 'Session 權限快照中的權限代碼。',
+    example: ['M02_READ', 'M03_READ', 'M04_READ'],
+    isArray: true,
+    type: String,
+  })
+  permissionCodes!: string[];
+}
