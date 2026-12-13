@@ -1,8 +1,9 @@
 import { Prisma } from '../../generated/prisma-app/client';
 
-// Every transaction that can change USER_ROLE, USER_ACCOUNT.status, or ROLE.status
-// must acquire this same lock before checking last-role/last-admin predicates.
-// M03 assignment/account lifecycle writers must acquire this lock before predicate checks.
+// Transactions that can change USER_ROLE, USER_ACCOUNT.status, ROLE.status, or
+// ROLE_PERMISSION must acquire this lock before checking last-role/admin predicates.
+// M03 account/assignment and M04 permission-mapping writers share this lock so
+// their post-state checks cannot race one another.
 export async function lockRoleIntegrityInvariants(
   transaction: Prisma.TransactionClient,
 ): Promise<void> {

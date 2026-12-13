@@ -1,0 +1,114 @@
+export const MODULE_PERMISSION_CODES = {
+  M02_READ: 'M02_READ',
+  M02_WRITE: 'M02_WRITE',
+  M03_READ: 'M03_READ',
+  M03_WRITE: 'M03_WRITE',
+  M04_READ: 'M04_READ',
+  M04_WRITE: 'M04_WRITE',
+} as const;
+
+export type PermissionAction = {
+  method: 'GET' | 'POST' | 'PATCH' | 'PUT';
+  route: string;
+  permissionCode: string;
+};
+
+/**
+ * Auditable permission mapping for the API actions implemented in this backend.
+ * Catalog entries for modules without controllers are not API coverage claims;
+ * their concrete routes must be added when those modules are implemented.
+ * Resource-owner, activity-host, business-state, CSRF, and authentication checks
+ * remain additional independent controls in the owning module.
+ */
+export const PERMISSION_ACTION_MAP: readonly PermissionAction[] = [
+  {
+    method: 'GET',
+    route: '/roles',
+    permissionCode: MODULE_PERMISSION_CODES.M02_READ,
+  },
+  {
+    method: 'GET',
+    route: '/roles/:roleCode',
+    permissionCode: MODULE_PERMISSION_CODES.M02_READ,
+  },
+  {
+    method: 'PATCH',
+    route: '/roles/:roleCode/status',
+    permissionCode: MODULE_PERMISSION_CODES.M02_WRITE,
+  },
+  {
+    method: 'GET',
+    route: '/teachers',
+    permissionCode: MODULE_PERMISSION_CODES.M03_READ,
+  },
+  {
+    method: 'GET',
+    route: '/teachers/:accountId',
+    permissionCode: MODULE_PERMISSION_CODES.M03_READ,
+  },
+  {
+    method: 'GET',
+    route: '/teachers/:accountId/activities',
+    permissionCode: MODULE_PERMISSION_CODES.M03_READ,
+  },
+  {
+    method: 'PATCH',
+    route: '/teachers/:accountId',
+    permissionCode: MODULE_PERMISSION_CODES.M03_WRITE,
+  },
+  {
+    method: 'POST',
+    route: '/teachers',
+    permissionCode: MODULE_PERMISSION_CODES.M03_WRITE,
+  },
+  {
+    method: 'POST',
+    route: '/teachers/batch',
+    permissionCode: MODULE_PERMISSION_CODES.M03_WRITE,
+  },
+  {
+    method: 'POST',
+    route: '/teachers/:accountId/disable',
+    permissionCode: MODULE_PERMISSION_CODES.M03_WRITE,
+  },
+  {
+    method: 'POST',
+    route: '/teachers/:accountId/activate',
+    permissionCode: MODULE_PERMISSION_CODES.M03_WRITE,
+  },
+  {
+    method: 'POST',
+    route: '/teachers/:accountId/reactivate',
+    permissionCode: MODULE_PERMISSION_CODES.M03_WRITE,
+  },
+  {
+    method: 'POST',
+    route: '/teachers/:accountId/invitation/resend',
+    permissionCode: MODULE_PERMISSION_CODES.M03_WRITE,
+  },
+  {
+    method: 'POST',
+    route: '/teachers/:accountId/password-reset',
+    permissionCode: MODULE_PERMISSION_CODES.M03_WRITE,
+  },
+  {
+    method: 'PATCH',
+    route: '/teachers/:accountId/roles',
+    permissionCode: MODULE_PERMISSION_CODES.M03_WRITE,
+  },
+  {
+    method: 'GET',
+    route: '/permissions',
+    permissionCode: MODULE_PERMISSION_CODES.M04_READ,
+  },
+  {
+    method: 'GET',
+    route: '/permissions/roles/:roleCode',
+    permissionCode: MODULE_PERMISSION_CODES.M04_READ,
+  },
+  {
+    method: 'PUT',
+    route: '/permissions/roles/:roleCode',
+    permissionCode: MODULE_PERMISSION_CODES.M04_WRITE,
+  },
+];

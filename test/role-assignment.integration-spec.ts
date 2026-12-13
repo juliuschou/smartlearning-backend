@@ -119,6 +119,19 @@ describe('M03-09 teacher account role assignment on disposable test database', (
       .send({ roleCodes });
   }
 
+  function putRolePermissions(
+    client: ReturnType<typeof request.agent>,
+    csrfToken: string,
+    roleCode: 'SYSTEM_ADMIN' | 'TEACHER',
+    permissionCodes: string[],
+  ) {
+    return client
+      .put(`/permissions/roles/${roleCode}`)
+      .set('Origin', origin)
+      .set('x-csrf-token', csrfToken)
+      .send({ permissionCodes });
+  }
+
   async function createTarget(
     status: 'ACTIVE' | 'DISABLED' | 'INVITED' = 'ACTIVE',
     roleCodes: Array<'SYSTEM_ADMIN' | 'TEACHER'> = ['TEACHER'],
@@ -465,6 +478,205 @@ describe('M03-09 teacher account role assignment on disposable test database', (
         select: { role_id: true, assigned_by: true },
       }),
     ).toEqual(before);
+  });
+
+  it('manages the M04 catalog and complete role mapping without refreshing existing snapshots', async () => {
+    if (!app || !fixture || !prisma)
+      throw new Error('Integration setup did not complete.');
+
+    const adminClient = request.agent(app.getHttpServer());
+    const adminCsrf = await loginAs(adminClient, fixture.admin.email);
+    const teacherClient = request.agent(app.getHttpServer());
+    await loginAs(teacherClient, fixture.teacher.email);
+
+    const teacherRole = await prisma.role.findUniqueOrThrow({
+      where: { role_code: 'TEACHER' },
+      select: { id: true },
+    });
+    const originalPermissions = await prisma.role_permission.findMany({
+      where: { role_id: teacherRole.id },
+      include: { permission: true },
+    });
+    const originalCodes = originalPermissions.map(
+      ({ permission }) => permission.permission_code,
+    );
+
+    try {
+      const catalog = await adminClient.get('/permissions').expect(200);
+      expect(catalog.body).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            permissionCode: 'M04_WRITE',
+            moduleCategory: '角色與功能對應',
+            assignable: true,
+          }),
+          expect.objectContaining({
+            permissionCode: 'ORGANIZATION_COMPETITION_MANAGE',
+            status: 'DISABLED',
+            assignable: false,
+          }),
+        ]),
+      );
+
+      const initial = await adminClient
+        .get('/permissions/roles/TEACHER')
+        .expect(200);
+      expect(initial.body.permissions).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            permissionCode: 'M05_READ',
+            assigned: true,
+          }),
+          expect.objectContaining({
+            permissionCode: 'M04_WRITE',
+            assigned: false,
+          }),
+        ]),
+      );
+
+      const beforeFailedUpdates = await prisma.role_permission.findMany({
+        where: { role_id: teacherRole.id },
+        select: { permission_id: true },
+        orderBy: { permission_id: 'asc' },
+      });
+      await putRolePermissions(adminClient, adminCsrf, 'TEACHER', [
+        'M05_READ',
+        'M05_READ',
+      ]).expect(400);
+      await putRolePermissions(adminClient, adminCsrf, 'TEACHER', [
+        'ORGANIZATION_COMPETITION_MANAGE',
+      ]).expect(400);
+      expect(
+        await prisma.role_permission.findMany({
+          where: { role_id: teacherRole.id },
+          select: { permission_id: true },
+          orderBy: { permission_id: 'asc' },
+        }),
+      ).toEqual(beforeFailedUpdates);
+
+      await putRolePermissions(adminClient, adminCsrf, 'TEACHER', [
+        'M05_READ',
+      ]).expect(200);
+      expect(
+        await prisma.role_permission
+          .findMany({
+            where: { role_id: teacherRole.id },
+            include: { permission: true },
+          })
+          .then((rows) =>
+            rows.map(({ permission }) => permission.permission_code),
+          ),
+      ).toEqual(['M05_READ']);
+
+      const oldTeacherSession = await prisma.login_session.findFirstOrThrow({
+        where: { user_account_id: fixture.teacher.id, status: 'ACTIVE' },
+        orderBy: { created_at: 'asc' },
+      });
+      expect(
+        (oldTeacherSession.permission_snapshot as { permissionCodes: string[] })
+          .permissionCodes,
+      ).toContain('M05_WRITE');
+
+      const newTeacherClient = request.agent(app.getHttpServer());
+      await loginAs(newTeacherClient, fixture.teacher.email);
+      const newTeacherSession = await prisma.login_session.findFirstOrThrow({
+        where: { user_account_id: fixture.teacher.id, status: 'ACTIVE' },
+        orderBy: { created_at: 'desc' },
+      });
+      expect(
+        (newTeacherSession.permission_snapshot as { permissionCodes: string[] })
+          .permissionCodes,
+      ).toEqual(['M05_READ']);
+
+      const secondAdminClient = request.agent(app.getHttpServer());
+      const secondAdminCsrf = await loginAs(
+        secondAdminClient,
+        fixture.secondAdmin.email,
+      );
+      const concurrentTeacherUpdates = await Promise.all([
+        putRolePermissions(adminClient, adminCsrf, 'TEACHER', ['M05_READ']),
+        putRolePermissions(secondAdminClient, secondAdminCsrf, 'TEACHER', [
+          'M06_READ',
+        ]),
+      ]);
+      expect(
+        concurrentTeacherUpdates.map(({ status }) => status).sort(),
+      ).toEqual([200, 200]);
+      const finalTeacherCodes = await prisma.role_permission
+        .findMany({
+          where: { role_id: teacherRole.id },
+          include: { permission: true },
+        })
+        .then((rows) =>
+          rows.map(({ permission }) => permission.permission_code).sort(),
+        );
+      expect([['M05_READ'], ['M06_READ']]).toContainEqual(finalTeacherCodes);
+
+      const adminRole = await prisma.role.findUniqueOrThrow({
+        where: { role_code: 'SYSTEM_ADMIN' },
+        select: { id: true },
+      });
+      const beforeRejectedAdminUpdate = await prisma.role_permission.findMany({
+        where: { role_id: adminRole.id },
+        select: { permission_id: true },
+        orderBy: { permission_id: 'asc' },
+      });
+      const rejected = await putRolePermissions(
+        adminClient,
+        adminCsrf,
+        'SYSTEM_ADMIN',
+        ['M03_WRITE'],
+      ).expect(409);
+      expect(rejected.body.code).toBe('LAST_SYSTEM_ADMIN_CAPABILITY_REQUIRED');
+      expect(
+        await prisma.role_permission.findMany({
+          where: { role_id: adminRole.id },
+          select: { permission_id: true },
+          orderBy: { permission_id: 'asc' },
+        }),
+      ).toEqual(beforeRejectedAdminUpdate);
+
+      const validAdminCodes = await prisma.role_permission
+        .findMany({
+          where: { role_id: adminRole.id },
+          include: { permission: true },
+        })
+        .then((rows) =>
+          rows.map(({ permission }) => permission.permission_code),
+        );
+      const concurrentAdminUpdates = await Promise.all([
+        putRolePermissions(adminClient, adminCsrf, 'SYSTEM_ADMIN', [
+          'M03_WRITE',
+        ]),
+        putRolePermissions(
+          secondAdminClient,
+          secondAdminCsrf,
+          'SYSTEM_ADMIN',
+          validAdminCodes,
+        ),
+      ]);
+      expect(concurrentAdminUpdates.map(({ status }) => status).sort()).toEqual(
+        [200, 409],
+      );
+      const finalAdminCodes = await prisma.role_permission
+        .findMany({
+          where: { role_id: adminRole.id },
+          include: { permission: true },
+        })
+        .then((rows) =>
+          rows.map(({ permission }) => permission.permission_code),
+        );
+      expect(finalAdminCodes).toEqual(
+        expect.arrayContaining(['M03_WRITE', 'M04_WRITE']),
+      );
+    } finally {
+      await putRolePermissions(
+        adminClient,
+        adminCsrf,
+        'TEACHER',
+        originalCodes,
+      ).expect(200);
+    }
   });
 
   it('rejects a caller without M03_WRITE', async () => {
