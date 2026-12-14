@@ -15,7 +15,9 @@ export class TeacherActivityQuestionSummaryDto {
   @ApiProperty({ minimum: 1 })
   questionNumber!: number;
 
-  @ApiProperty({ enum: ['SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'VOTE', 'OPEN_TEXT'] })
+  @ApiProperty({
+    enum: ['SINGLE_CHOICE', 'MULTIPLE_CHOICE', 'VOTE', 'OPEN_TEXT'],
+  })
   questionType!: string;
 
   @ApiProperty({ minimum: 0 })
@@ -24,7 +26,12 @@ export class TeacherActivityQuestionSummaryDto {
   @ApiProperty({ minimum: 0 })
   answeredCount!: number;
 
-  @ApiPropertyOptional({ nullable: true, minimum: 0, maximum: 1, description: '僅適用具標準答案且有資格人數的選擇題；多選須全對。' })
+  @ApiPropertyOptional({
+    nullable: true,
+    minimum: 0,
+    maximum: 1,
+    description: '僅適用具標準答案且有資格人數的選擇題；多選須全對。',
+  })
   correctRate!: number | null;
 
   @ApiProperty({ type: [TeacherActivityAnswerDistributionDto] })
@@ -46,7 +53,12 @@ export class TeacherPublishedLeaderboardSummaryDto {
   @ApiProperty()
   published!: boolean;
 
-  @ApiPropertyOptional({ nullable: true, minimum: 0, description: '僅回傳已公布排行榜的彙總筆數，不回傳學員／隊伍名稱、名次或分數。' })
+  @ApiPropertyOptional({
+    nullable: true,
+    minimum: 0,
+    description:
+      '僅回傳已公布排行榜的彙總筆數，不回傳學員／隊伍名稱、名次或分數。',
+  })
   entryCount!: number | null;
 }
 

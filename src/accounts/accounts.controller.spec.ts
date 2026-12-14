@@ -96,10 +96,14 @@ describe('AccountsController', () => {
   });
 
   it('delegates batch operations with the idempotency key and authenticated actor', async () => {
-    const executeTeacherBatch = jest.fn().mockResolvedValue({ batchId: 'batch-id' });
+    const executeTeacherBatch = jest
+      .fn()
+      .mockResolvedValue({ batchId: 'batch-id' });
     const module = await Test.createTestingModule({
       controllers: [AccountsController],
-      providers: [{ provide: AccountsService, useValue: { executeTeacherBatch } }],
+      providers: [
+        { provide: AccountsService, useValue: { executeTeacherBatch } },
+      ],
     })
       .overrideGuard(AuthSessionGuard)
       .useValue({ canActivate: () => true })
@@ -113,7 +117,11 @@ describe('AccountsController', () => {
       },
     };
 
-    await controller.executeTeacherBatch(body as never, 'unique-key-123', request as never);
+    await controller.executeTeacherBatch(
+      body as never,
+      'unique-key-123',
+      request as never,
+    );
     expect(executeTeacherBatch).toHaveBeenCalledWith(
       body,
       'unique-key-123',
@@ -127,7 +135,12 @@ describe('AccountsController', () => {
     const disableTeacher = jest.fn().mockResolvedValue({ status: 'DISABLED' });
     const module = await Test.createTestingModule({
       controllers: [AccountsController],
-      providers: [{ provide: AccountsService, useValue: { listTeacherActivities, disableTeacher } }],
+      providers: [
+        {
+          provide: AccountsService,
+          useValue: { listTeacherActivities, disableTeacher },
+        },
+      ],
     })
       .overrideGuard(AuthSessionGuard)
       .useValue({ canActivate: () => true })
@@ -141,10 +154,21 @@ describe('AccountsController', () => {
       },
     };
 
-    await controller.listTeacherActivities('teacher-id', query as never, request as never);
+    await controller.listTeacherActivities(
+      'teacher-id',
+      query as never,
+      request as never,
+    );
     await controller.disableTeacher('teacher-id', request as never);
-    expect(listTeacherActivities).toHaveBeenCalledWith('teacher-id', query, ['M03_READ', 'M03_WRITE']);
-    expect(disableTeacher).toHaveBeenCalledWith('teacher-id', ['M03_READ', 'M03_WRITE'], 'admin-id');
+    expect(listTeacherActivities).toHaveBeenCalledWith('teacher-id', query, [
+      'M03_READ',
+      'M03_WRITE',
+    ]);
+    expect(disableTeacher).toHaveBeenCalledWith(
+      'teacher-id',
+      ['M03_READ', 'M03_WRITE'],
+      'admin-id',
+    );
   });
 
   it('delegates invited-teacher activation with the caller permission snapshot', async () => {
@@ -167,7 +191,9 @@ describe('AccountsController', () => {
       },
     };
     await controller.activateInvitedTeacher('account-id', request as never);
-    expect(activateInvitedTeacher).toHaveBeenCalledWith('account-id', ['M03_WRITE']);
+    expect(activateInvitedTeacher).toHaveBeenCalledWith('account-id', [
+      'M03_WRITE',
+    ]);
   });
 
   it('delegates teacher reactivation with the caller permission snapshot', async () => {

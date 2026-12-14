@@ -31,10 +31,14 @@ describe('M03 teacher batch disable on a verified test database', () => {
   beforeAll(async () => {
     const runId = process.env.TEST_DB_RUN_ID;
     if (!runId) {
-      throw new Error('Set TEST_DB_RUN_ID to the explicit test database run ID.');
+      throw new Error(
+        'Set TEST_DB_RUN_ID to the explicit test database run ID.',
+      );
     }
     if (process.env.NODE_ENV !== 'test') {
-      throw new Error('Set NODE_ENV=test for the teacher batch integration test.');
+      throw new Error(
+        'Set NODE_ENV=test for the teacher batch integration test.',
+      );
     }
 
     const { databaseUrl } = loadTarget(runId);
@@ -43,24 +47,34 @@ describe('M03 teacher batch disable on a verified test database', () => {
       expectedDatabaseUrl: databaseUrl,
     });
     if (verified.database !== 'smartlearning_test') {
-      throw new Error('Integration DB identity verification returned an unexpected target.');
+      throw new Error(
+        'Integration DB identity verification returned an unexpected target.',
+      );
     }
 
     app = await createApplication(databaseUrl);
     const config = app.get(AuthConfig);
     const configuredOrigin = config.allowedOrigins.values().next().value;
     if (!configuredOrigin) {
-      throw new Error('The test configuration must contain an exact CORS_ORIGIN.');
+      throw new Error(
+        'The test configuration must contain an exact CORS_ORIGIN.',
+      );
     }
     origin = configuredOrigin;
     prisma = app.get(PrismaService).client;
 
     const [existingBatch, existingEvent] = await Promise.all([
-      prisma.batch_operation.findUnique({ where: { idempotency_key: idempotencyKey } }),
-      prisma.activity_event_log.findUnique({ where: { idempotency_key: eventIdempotencyKey } }),
+      prisma.batch_operation.findUnique({
+        where: { idempotency_key: idempotencyKey },
+      }),
+      prisma.activity_event_log.findUnique({
+        where: { idempotency_key: eventIdempotencyKey },
+      }),
     ]);
     if (existingBatch || existingEvent) {
-      throw new Error('The exact teacher batch integration-test keys are already present; refusing to reuse them.');
+      throw new Error(
+        'The exact teacher batch integration-test keys are already present; refusing to reuse them.',
+      );
     }
     fixture = await createFixture(prisma);
   });
@@ -85,13 +99,18 @@ describe('M03 teacher batch disable on a verified test database', () => {
     if (cleanupError) throw cleanupError;
   });
 
-  async function loginAsAdmin(client: ReturnType<typeof request.agent>): Promise<string> {
+  async function loginAsAdmin(
+    client: ReturnType<typeof request.agent>,
+  ): Promise<string> {
     const csrf = await client.get('/auth/csrf').expect(200);
     const login = await client
       .post('/auth/login')
       .set('Origin', origin)
       .set('x-csrf-token', csrf.body.csrfToken as string)
-      .send({ email: fixture!.accounts.admin.email, password: fixture!.password })
+      .send({
+        email: fixture!.accounts.admin.email,
+        password: fixture!.password,
+      })
       .expect(200);
     return login.body.csrfToken as string;
   }

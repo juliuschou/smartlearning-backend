@@ -1,5 +1,8 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { TEACHER_BATCH_OPERATIONS, TeacherBatchOperation } from './teacher-batch.dto';
+import {
+  TEACHER_BATCH_OPERATIONS,
+  TeacherBatchOperation,
+} from './teacher-batch.dto';
 
 export class TeacherBatchItemResultDto {
   @ApiProperty({ format: 'uuid' })

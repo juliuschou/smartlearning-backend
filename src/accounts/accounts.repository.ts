@@ -11,7 +11,10 @@ import {
 } from './teacher-query.dto';
 import { UpdateTeacherDto } from './update-teacher.dto';
 import { TeacherActivityLifecycleRepository } from './teacher-activity-lifecycle.repository';
-import { TeacherBatchOperation, TeacherBatchRequestDto } from './teacher-batch.dto';
+import {
+  TeacherBatchOperation,
+  TeacherBatchRequestDto,
+} from './teacher-batch.dto';
 
 export interface CreatedTeacherAccount {
   accountId: string;
@@ -220,7 +223,9 @@ export class AccountsRepository {
         );
         const totalItems = Number(countRows[0]?.total ?? 0n);
         const totalPages = Math.ceil(totalItems / input.limit);
-        const rows = await transaction.$queryRaw<TeacherActivityItem[]>(Prisma.sql`
+        const rows = await transaction.$queryRaw<
+          TeacherActivityItem[]
+        >(Prisma.sql`
           SELECT
             session.id::text AS "activityId",
             session.title AS title,
@@ -654,12 +659,20 @@ export class AccountsRepository {
   async disableTeacher(input: {
     accountId: string;
     actorUserId: string;
-  }): Promise<{ accountId: string; status: 'DISABLED'; endedSessionIds: string[] }> {
+  }): Promise<{
+    accountId: string;
+    status: 'DISABLED';
+    endedSessionIds: string[];
+  }> {
     return this.prismaService.client.$transaction(
       async (transaction) => {
         await lockRoleIntegrityInvariants(transaction);
         const accounts = await transaction.$queryRaw<
-          Array<{ status: string; isTeacher: boolean; isEffectiveAdmin: boolean }>
+          Array<{
+            status: string;
+            isTeacher: boolean;
+            isEffectiveAdmin: boolean;
+          }>
         >(Prisma.sql`
           SELECT account.status::text AS status,
             EXISTS (
@@ -684,7 +697,11 @@ export class AccountsRepository {
         const account = accounts[0];
         if (!account?.isTeacher) throw new TeacherNotFoundError();
         if (account.status === 'DISABLED') {
-          return { accountId: input.accountId, status: 'DISABLED', endedSessionIds: [] };
+          return {
+            accountId: input.accountId,
+            status: 'DISABLED',
+            endedSessionIds: [],
+          };
         }
         if (account.status !== 'ACTIVE') {
           throw new TeacherDeactivationError(
@@ -694,7 +711,9 @@ export class AccountsRepository {
         }
 
         if (account.isEffectiveAdmin) {
-          const remaining = await transaction.$queryRaw<Array<{ count: bigint }>>(
+          const remaining = await transaction.$queryRaw<
+            Array<{ count: bigint }>
+          >(
             Prisma.sql`
               SELECT COUNT(DISTINCT account.id)::bigint AS count
               FROM app.user_account AS account
@@ -707,7 +726,9 @@ export class AccountsRepository {
             `,
           );
           if (remaining[0]?.count === undefined) {
-            throw new Error('The effective administrator count could not be verified.');
+            throw new Error(
+              'The effective administrator count could not be verified.',
+            );
           }
           if (remaining[0].count === 0n) {
             throw new TeacherDeactivationError(
@@ -717,14 +738,15 @@ export class AccountsRepository {
           }
         }
 
-        const activityResult = await this.activityLifecycle.endHostedActivitiesInTransaction(
-          transaction,
-          {
-            hostUserId: input.accountId,
-            actorUserId: input.actorUserId,
-            idempotencyPrefix: `teacher-disable:${input.accountId}`,
-          },
-        );
+        const activityResult =
+          await this.activityLifecycle.endHostedActivitiesInTransaction(
+            transaction,
+            {
+              hostUserId: input.accountId,
+              actorUserId: input.actorUserId,
+              idempotencyPrefix: `teacher-disable:${input.accountId}`,
+            },
+          );
 
         await transaction.$executeRaw(Prisma.sql`
           UPDATE app.login_session
@@ -1160,11 +1182,18 @@ export class AccountsRepository {
         ...(item.roleCodes ? { roleCodes: [...item.roleCodes].sort() } : {}),
       }))
       .sort((left, right) => left.accountId.localeCompare(right.accountId));
-    const canonicalRequest = JSON.stringify({ operation: input.operation, items });
+    const canonicalRequest = JSON.stringify({
+      operation: input.operation,
+      items,
+    });
     const existing = await this.findBatchOperation(input.idempotencyKey);
     let batchId: string;
     if (existing) {
-      const replay = this.resolveBatchReplayValue(existing, canonicalRequest, input.actorUserId);
+      const replay = this.resolveBatchReplayValue(
+        existing,
+        canonicalRequest,
+        input.actorUserId,
+      );
       if (replay) return replay;
       batchId = existing.id;
     } else {
@@ -1174,7 +1203,9 @@ export class AccountsRepository {
         RESEND_INVITATION: 'INVITE_RESEND',
         ROLE_ASSIGN: 'ROLE_ASSIGN',
       }[input.operation];
-      const claimRows = await this.prismaService.client.$queryRaw<Array<{ id: string }>>(
+      const claimRows = await this.prismaService.client.$queryRaw<
+        Array<{ id: string }>
+      >(
         Prisma.sql`
           INSERT INTO app.batch_operation (
             idempotency_key, batch_type, item_count, status, payload, created_by
@@ -1194,8 +1225,13 @@ export class AccountsRepository {
         batchId = claimRows[0].id;
       } else {
         const duplicate = await this.findBatchOperation(input.idempotencyKey);
-        if (!duplicate) throw new Error('The batch idempotency claim could not be read.');
-        const replay = this.resolveBatchReplayValue(duplicate, canonicalRequest, input.actorUserId);
+        if (!duplicate)
+          throw new Error('The batch idempotency claim could not be read.');
+        const replay = this.resolveBatchReplayValue(
+          duplicate,
+          canonicalRequest,
+          input.actorUserId,
+        );
         if (replay) return replay;
         batchId = duplicate.id;
       }
@@ -1217,7 +1253,12 @@ export class AccountsRepository {
         async (transaction) => {
           await lockRoleIntegrityInvariants(transaction);
           const batchRows = await transaction.$queryRaw<
-            Array<{ id: string; status: string; createdBy: string; payload: Prisma.JsonValue }>
+            Array<{
+              id: string;
+              status: string;
+              createdBy: string;
+              payload: Prisma.JsonValue;
+            }>
           >(Prisma.sql`
             SELECT id::text AS id,
               status::text AS status,
@@ -1228,8 +1269,13 @@ export class AccountsRepository {
             FOR UPDATE
           `);
           const batch = batchRows[0];
-          if (!batch) throw new Error('The claimed batch operation disappeared.');
-          const replay = this.resolveBatchReplayValue(batch, canonicalRequest, input.actorUserId);
+          if (!batch)
+            throw new Error('The claimed batch operation disappeared.');
+          const replay = this.resolveBatchReplayValue(
+            batch,
+            canonicalRequest,
+            input.actorUserId,
+          );
           if (replay) return replay;
 
           const accountIds = items.map((item) => item.accountId);
@@ -1243,14 +1289,20 @@ export class AccountsRepository {
             FOR UPDATE
           `);
           if (lockedAccounts.length !== accountIds.length) {
-            throw new TeacherBatchOperationError('TEACHER_NOT_FOUND', 'One or more teachers do not exist.', 404);
+            throw new TeacherBatchOperationError(
+              'TEACHER_NOT_FOUND',
+              'One or more teachers do not exist.',
+              404,
+            );
           }
-          const assignmentRows = await transaction.$queryRaw<Array<{
-            accountId: string;
-            roleId: string;
-            roleCode: string;
-            roleStatus: string;
-          }>>(Prisma.sql`
+          const assignmentRows = await transaction.$queryRaw<
+            Array<{
+              accountId: string;
+              roleId: string;
+              roleCode: string;
+              roleStatus: string;
+            }>
+          >(Prisma.sql`
             SELECT assignment.user_account_id::text AS "accountId",
               role.id::text AS "roleId",
               role.role_code AS "roleCode",
@@ -1262,28 +1314,57 @@ export class AccountsRepository {
           `);
           const accounts = lockedAccounts.map((account) => ({
             ...account,
-            roles: assignmentRows.filter((assignment) => assignment.accountId === account.id),
+            roles: assignmentRows.filter(
+              (assignment) => assignment.accountId === account.id,
+            ),
           }));
-          if (accounts.some((account) => !account.roles.some((role) => role.roleCode === 'TEACHER'))) {
-            throw new TeacherBatchOperationError('TEACHER_NOT_FOUND', 'One or more teachers do not exist.', 404);
+          if (
+            accounts.some(
+              (account) =>
+                !account.roles.some((role) => role.roleCode === 'TEACHER'),
+            )
+          ) {
+            throw new TeacherBatchOperationError(
+              'TEACHER_NOT_FOUND',
+              'One or more teachers do not exist.',
+              404,
+            );
           }
 
-          const roleCodes = [...new Set(items.flatMap((item) => item.roleCodes ?? []))];
+          const roleCodes = [
+            ...new Set(items.flatMap((item) => item.roleCodes ?? [])),
+          ];
           const requestedRoles = roleCodes.length
-            ? await transaction.$queryRaw<Array<{ roleCode: TeacherManageableRoleCode; roleId: string; status: string }>>(Prisma.sql`
+            ? await transaction.$queryRaw<
+                Array<{
+                  roleCode: TeacherManageableRoleCode;
+                  roleId: string;
+                  status: string;
+                }>
+              >(Prisma.sql`
                 SELECT role_code AS "roleCode", id::text AS "roleId", status::text AS status
                 FROM app.role
                 WHERE role_code = ANY(${roleCodes}::text[])
               `)
             : [];
           if (requestedRoles.length !== roleCodes.length) {
-            throw new TeacherBatchOperationError('ROLE_NOT_FOUND', 'One or more requested roles do not exist.', 404);
+            throw new TeacherBatchOperationError(
+              'ROLE_NOT_FOUND',
+              'One or more requested roles do not exist.',
+              404,
+            );
           }
           if (requestedRoles.some((role) => role.status !== 'ENABLED')) {
-            throw new TeacherBatchOperationError('ROLE_NOT_ENABLED', 'Only enabled roles can be assigned.', 409);
+            throw new TeacherBatchOperationError(
+              'ROLE_NOT_ENABLED',
+              'Only enabled roles can be assigned.',
+              409,
+            );
           }
 
-          const activeAdminCountRows = await transaction.$queryRaw<Array<{ count: bigint }>>(Prisma.sql`
+          const activeAdminCountRows = await transaction.$queryRaw<
+            Array<{ count: bigint }>
+          >(Prisma.sql`
             SELECT COUNT(DISTINCT account.id)::bigint AS count
             FROM app.user_account account
             JOIN app.user_role assignment ON assignment.user_account_id = account.id
@@ -1292,55 +1373,123 @@ export class AccountsRepository {
               AND role.status = 'ENABLED'::app.role_status_e
               AND role.role_code = 'SYSTEM_ADMIN'
           `);
-          let resultingAdminCount = Number(activeAdminCountRows[0]?.count ?? 0n);
+          let resultingAdminCount = Number(
+            activeAdminCountRows[0]?.count ?? 0n,
+          );
           if (!Number.isSafeInteger(resultingAdminCount)) {
-            throw new Error('The effective administrator count could not be verified.');
+            throw new Error(
+              'The effective administrator count could not be verified.',
+            );
           }
 
-          const accountById = new Map(accounts.map((account) => [account.id, account]));
+          const accountById = new Map(
+            accounts.map((account) => [account.id, account]),
+          );
           for (const item of items) {
             const account = accountById.get(item.accountId);
-            if (!account) throw new TeacherBatchOperationError('TEACHER_NOT_FOUND', 'A teacher does not exist.', 404);
-            const hasAdmin = account.roles.some((role) => role.roleCode === 'SYSTEM_ADMIN' && role.roleStatus === 'ENABLED');
+            if (!account)
+              throw new TeacherBatchOperationError(
+                'TEACHER_NOT_FOUND',
+                'A teacher does not exist.',
+                404,
+              );
+            const hasAdmin = account.roles.some(
+              (role) =>
+                role.roleCode === 'SYSTEM_ADMIN' &&
+                role.roleStatus === 'ENABLED',
+            );
             let finalStatus = account.status;
-            let finalRoleCodes = account.roles.filter((role) => role.roleStatus === 'ENABLED').map((role) => role.roleCode);
+            let finalRoleCodes = account.roles
+              .filter((role) => role.roleStatus === 'ENABLED')
+              .map((role) => role.roleCode);
 
             if (input.operation === 'ENABLE') {
-              if (account.status !== 'DISABLED') throw new TeacherBatchOperationError('TEACHER_BATCH_STATE_CONFLICT', 'Only disabled teachers can be enabled.', 409);
-              if (finalRoleCodes.length === 0) throw new TeacherBatchOperationError('TEACHER_EFFECTIVE_ROLE_REQUIRED', 'A teacher must have an enabled role before reactivation.', 409);
+              if (account.status !== 'DISABLED')
+                throw new TeacherBatchOperationError(
+                  'TEACHER_BATCH_STATE_CONFLICT',
+                  'Only disabled teachers can be enabled.',
+                  409,
+                );
+              if (finalRoleCodes.length === 0)
+                throw new TeacherBatchOperationError(
+                  'TEACHER_EFFECTIVE_ROLE_REQUIRED',
+                  'A teacher must have an enabled role before reactivation.',
+                  409,
+                );
               finalStatus = 'ACTIVE';
             } else if (input.operation === 'DISABLE') {
-              if (account.status !== 'ACTIVE') throw new TeacherBatchOperationError('TEACHER_BATCH_STATE_CONFLICT', 'Only active teachers can be disabled.', 409);
+              if (account.status !== 'ACTIVE')
+                throw new TeacherBatchOperationError(
+                  'TEACHER_BATCH_STATE_CONFLICT',
+                  'Only active teachers can be disabled.',
+                  409,
+                );
               finalStatus = 'DISABLED';
             } else if (input.operation === 'RESEND_INVITATION') {
-              if (account.status !== 'INVITED') throw new TeacherBatchOperationError('TEACHER_INVITATION_NOT_ALLOWED', 'Only invited teachers can receive a new invitation.', 409);
+              if (account.status !== 'INVITED')
+                throw new TeacherBatchOperationError(
+                  'TEACHER_INVITATION_NOT_ALLOWED',
+                  'Only invited teachers can receive a new invitation.',
+                  409,
+                );
             } else {
-              if (account.status === 'DISABLED') throw new TeacherBatchOperationError('DISABLED_ACCOUNT_ROLE_CHANGE', 'Roles cannot be changed for a disabled account.', 409);
+              if (account.status === 'DISABLED')
+                throw new TeacherBatchOperationError(
+                  'DISABLED_ACCOUNT_ROLE_CHANGE',
+                  'Roles cannot be changed for a disabled account.',
+                  409,
+                );
               finalRoleCodes = item.roleCodes ?? [];
-              if (finalRoleCodes.length === 0) throw new TeacherBatchOperationError('ACCOUNT_REQUIRES_EFFECTIVE_ROLE', 'An account must retain at least one enabled role.', 409);
-              if (item.accountId === input.actorUserId && !hasAdmin && finalRoleCodes.includes('SYSTEM_ADMIN')) {
-                throw new TeacherBatchOperationError('SELF_ROLE_ESCALATION_FORBIDDEN', 'You cannot assign SYSTEM_ADMIN to your own account.', 403);
+              if (finalRoleCodes.length === 0)
+                throw new TeacherBatchOperationError(
+                  'ACCOUNT_REQUIRES_EFFECTIVE_ROLE',
+                  'An account must retain at least one enabled role.',
+                  409,
+                );
+              if (
+                item.accountId === input.actorUserId &&
+                !hasAdmin &&
+                finalRoleCodes.includes('SYSTEM_ADMIN')
+              ) {
+                throw new TeacherBatchOperationError(
+                  'SELF_ROLE_ESCALATION_FORBIDDEN',
+                  'You cannot assign SYSTEM_ADMIN to your own account.',
+                  403,
+                );
               }
             }
 
-            const willBeActiveAdmin = finalStatus === 'ACTIVE' && finalRoleCodes.includes('SYSTEM_ADMIN');
+            const willBeActiveAdmin =
+              finalStatus === 'ACTIVE' &&
+              finalRoleCodes.includes('SYSTEM_ADMIN');
             const wasActiveAdmin = account.status === 'ACTIVE' && hasAdmin;
             if (wasActiveAdmin && !willBeActiveAdmin) resultingAdminCount -= 1;
             if (!wasActiveAdmin && willBeActiveAdmin) resultingAdminCount += 1;
 
             if (input.operation === 'RESEND_INVITATION') {
-              const recent = await transaction.$queryRaw<Array<{ found: boolean }>>(Prisma.sql`
+              const recent = await transaction.$queryRaw<
+                Array<{ found: boolean }>
+              >(Prisma.sql`
                 SELECT EXISTS (
                   SELECT 1 FROM app.one_time_link
                   WHERE user_account_id = ${item.accountId}::uuid
                     AND last_sent_at > statement_timestamp() - INTERVAL '60 seconds'
                 ) AS found
               `);
-              if (recent[0]?.found) throw new TeacherBatchOperationError('EMAIL_SEND_COOLDOWN', 'An invitation or verification email was recently sent.', 429);
+              if (recent[0]?.found)
+                throw new TeacherBatchOperationError(
+                  'EMAIL_SEND_COOLDOWN',
+                  'An invitation or verification email was recently sent.',
+                  429,
+                );
             }
           }
           if (resultingAdminCount < 1) {
-            throw new TeacherBatchOperationError('LAST_EFFECTIVE_SYSTEM_ADMIN_REQUIRED', 'At least one active system administrator must remain.', 409);
+            throw new TeacherBatchOperationError(
+              'LAST_EFFECTIVE_SYSTEM_ADMIN_REQUIRED',
+              'At least one active system administrator must remain.',
+              409,
+            );
           }
 
           if (input.operation === 'ENABLE') {
@@ -1353,12 +1502,22 @@ export class AccountsRepository {
             }
           } else if (input.operation === 'DISABLE') {
             for (const item of items) {
-              await this.disableAccountInTransaction(transaction, item.accountId);
+              await this.disableAccountInTransaction(
+                transaction,
+                item.accountId,
+              );
             }
           } else if (input.operation === 'RESEND_INVITATION') {
             for (const item of items) {
-              const material = input.invitationMaterials?.find((entry) => entry.accountId === item.accountId);
-              if (!material) throw new TeacherBatchOperationError('INVITATION_MATERIAL_MISSING', 'Invitation preparation failed.', 503);
+              const material = input.invitationMaterials?.find(
+                (entry) => entry.accountId === item.accountId,
+              );
+              if (!material)
+                throw new TeacherBatchOperationError(
+                  'INVITATION_MATERIAL_MISSING',
+                  'Invitation preparation failed.',
+                  503,
+                );
               await this.resendInvitationInTransaction(transaction, material);
             }
           } else {
@@ -1371,7 +1530,9 @@ export class AccountsRepository {
                 WHERE user_account_id = ${item.accountId}::uuid
                   AND role_id <> ALL(${roleIds}::uuid[])
               `);
-              for (const role of requestedRoles.filter((candidate) => item.roleCodes?.includes(candidate.roleCode))) {
+              for (const role of requestedRoles.filter((candidate) =>
+                item.roleCodes?.includes(candidate.roleCode),
+              )) {
                 await transaction.$executeRaw(Prisma.sql`
                   INSERT INTO app.user_role (user_account_id, role_id, assigned_by)
                   VALUES (${item.accountId}::uuid, ${role.roleId}::uuid, ${input.actorUserId}::uuid)
@@ -1399,7 +1560,10 @@ export class AccountsRepository {
             operation: input.operation,
             status: 'COMPLETED',
             itemCount: items.length,
-            items: items.map((item) => ({ accountId: item.accountId, status: 'APPLIED' as const })),
+            items: items.map((item) => ({
+              accountId: item.accountId,
+              status: 'APPLIED' as const,
+            })),
           };
           await transaction.$executeRaw(Prisma.sql`
             UPDATE app.batch_operation
@@ -1413,9 +1577,14 @@ export class AccountsRepository {
         { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
       );
     } catch (error) {
-      const failure = error instanceof TeacherBatchOperationError
-        ? error
-        : new TeacherBatchOperationError('TEACHER_BATCH_UNAVAILABLE', 'The batch operation could not be completed. Retry later.', 503);
+      const failure =
+        error instanceof TeacherBatchOperationError
+          ? error
+          : new TeacherBatchOperationError(
+              'TEACHER_BATCH_UNAVAILABLE',
+              'The batch operation could not be completed. Retry later.',
+              503,
+            );
       if (
         failure.statusCode === 503 &&
         !(failure instanceof ReplayedTeacherBatchOperationError)
@@ -1435,12 +1604,14 @@ export class AccountsRepository {
   }
 
   private async findBatchOperation(idempotencyKey: string) {
-    const rows = await this.prismaService.client.$queryRaw<Array<{
-      id: string;
-      status: string;
-      createdBy: string;
-      payload: Prisma.JsonValue;
-    }>>(Prisma.sql`
+    const rows = await this.prismaService.client.$queryRaw<
+      Array<{
+        id: string;
+        status: string;
+        createdBy: string;
+        payload: Prisma.JsonValue;
+      }>
+    >(Prisma.sql`
       SELECT id::text AS id, status::text AS status,
         created_by::text AS "createdBy", payload
       FROM app.batch_operation
@@ -1450,23 +1621,49 @@ export class AccountsRepository {
   }
 
   private resolveBatchReplayValue(
-    batch: { id: string; status: string; createdBy: string; payload: Prisma.JsonValue },
+    batch: {
+      id: string;
+      status: string;
+      createdBy: string;
+      payload: Prisma.JsonValue;
+    },
     canonicalRequest: string,
     actorUserId: string,
   ): TeacherBatchResult | null {
     if (batch.createdBy !== actorUserId) {
-      throw new TeacherBatchOperationError('IDEMPOTENCY_KEY_ACTOR_MISMATCH', 'This idempotency key is already bound to another operator.', 409);
+      throw new TeacherBatchOperationError(
+        'IDEMPOTENCY_KEY_ACTOR_MISMATCH',
+        'This idempotency key is already bound to another operator.',
+        409,
+      );
     }
-    const payload = batch.payload && typeof batch.payload === 'object' && !Array.isArray(batch.payload)
-      ? batch.payload as Record<string, Prisma.JsonValue>
-      : {};
+    const payload =
+      batch.payload &&
+      typeof batch.payload === 'object' &&
+      !Array.isArray(batch.payload)
+        ? (batch.payload as Record<string, Prisma.JsonValue>)
+        : {};
     if (payload.request !== canonicalRequest) {
-      throw new TeacherBatchOperationError('IDEMPOTENCY_KEY_PAYLOAD_MISMATCH', 'The idempotency key was already used with different batch content.', 409);
+      throw new TeacherBatchOperationError(
+        'IDEMPOTENCY_KEY_PAYLOAD_MISMATCH',
+        'The idempotency key was already used with different batch content.',
+        409,
+      );
     }
-    if (batch.status === 'COMPLETED' && payload.response && typeof payload.response === 'object' && !Array.isArray(payload.response)) {
+    if (
+      batch.status === 'COMPLETED' &&
+      payload.response &&
+      typeof payload.response === 'object' &&
+      !Array.isArray(payload.response)
+    ) {
       return payload.response as unknown as TeacherBatchResult;
     }
-    if (batch.status === 'FAILED' && payload.failure && typeof payload.failure === 'object' && !Array.isArray(payload.failure)) {
+    if (
+      batch.status === 'FAILED' &&
+      payload.failure &&
+      typeof payload.failure === 'object' &&
+      !Array.isArray(payload.failure)
+    ) {
       const failure = payload.failure as Record<string, Prisma.JsonValue>;
       throw new ReplayedTeacherBatchOperationError(
         String(failure.code),
@@ -1487,7 +1684,11 @@ export class AccountsRepository {
       SET status = 'FAILED'::app.batch_status_e,
           payload = ${JSON.stringify({
             request: canonicalRequest,
-            failure: { code: failure.code, message: failure.message, status: failure.statusCode },
+            failure: {
+              code: failure.code,
+              message: failure.message,
+              status: failure.statusCode,
+            },
           })}::jsonb,
           completed_at = statement_timestamp()
       WHERE id = ${batchId}::uuid
@@ -1536,7 +1737,12 @@ export class AccountsRepository {
 
   private async resendInvitationInTransaction(
     transaction: Prisma.TransactionClient,
-    input: { accountId: string; tokenHash: string; expiresAt: Date; mailPayload: EncryptedMailPayload },
+    input: {
+      accountId: string;
+      tokenHash: string;
+      expiresAt: Date;
+      mailPayload: EncryptedMailPayload;
+    },
   ) {
     const links = await transaction.$queryRaw<Array<{ id: string }>>(Prisma.sql`
       UPDATE app.one_time_link
@@ -1555,7 +1761,9 @@ export class AccountsRepository {
         WHERE status = 'PENDING' AND related_id = ANY(${links.map((link) => link.id)}::uuid[])
       `);
     }
-    const inserted = await transaction.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+    const inserted = await transaction.$queryRaw<
+      Array<{ id: string }>
+    >(Prisma.sql`
       INSERT INTO app.one_time_link (
         user_account_id, kind, token_hash, status, expires_at, last_sent_at
       ) VALUES (
@@ -1568,7 +1776,12 @@ export class AccountsRepository {
       ) RETURNING id::text AS id
     `);
     const link = inserted[0];
-    if (!link) throw new TeacherBatchOperationError('INVITATION_QUEUE_FAILED', 'The invitation could not be queued.', 503);
+    if (!link)
+      throw new TeacherBatchOperationError(
+        'INVITATION_QUEUE_FAILED',
+        'The invitation could not be queued.',
+        503,
+      );
     await transaction.$executeRaw(Prisma.sql`
       INSERT INTO app.email_outbox (purpose, related_id, encrypted_payload, encryption_nonce, encryption_tag)
       VALUES (
@@ -1610,7 +1823,10 @@ export class TeacherEmailCooldownError extends Error {}
 export class TeacherInvitationNotAllowedError extends Error {}
 
 export class TeacherActivationError extends Error {
-  constructor(readonly code: string, message: string) {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
     super(message);
   }
 }

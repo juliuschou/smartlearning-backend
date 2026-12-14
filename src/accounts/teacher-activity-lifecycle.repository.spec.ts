@@ -33,13 +33,31 @@ describe('TeacherActivityLifecycleRepository', () => {
 
     expect(tx.$queryRaw).toHaveBeenCalledTimes(3);
     expect(tx.$executeRaw).toHaveBeenCalledTimes(8);
-    const statements = tx.$executeRaw.mock.calls.map(([query]) => sqlText(query));
-    expect(statements.some((query) => query.includes('UPDATE app.session_join_info'))).toBe(true);
-    expect(statements.some((query) => query.includes('UPDATE app.participant_credential'))).toBe(true);
-    expect(statements.some((query) => query.includes("status = 'ENDED'"))).toBe(true);
-    expect(statements.some((query) => query.includes("'SESSION_ENDED'"))).toBe(true);
-    expect(statements.some((query) => query.includes("'LEASE_RELEASED'"))).toBe(true);
-    expect(statements.some((query) => query.includes('DELETE FROM'))).toBe(false);
+    const statements = tx.$executeRaw.mock.calls.map(([query]) =>
+      sqlText(query),
+    );
+    expect(
+      statements.some((query) =>
+        query.includes('UPDATE app.session_join_info'),
+      ),
+    ).toBe(true);
+    expect(
+      statements.some((query) =>
+        query.includes('UPDATE app.participant_credential'),
+      ),
+    ).toBe(true);
+    expect(statements.some((query) => query.includes("status = 'ENDED'"))).toBe(
+      true,
+    );
+    expect(statements.some((query) => query.includes("'SESSION_ENDED'"))).toBe(
+      true,
+    );
+    expect(statements.some((query) => query.includes("'LEASE_RELEASED'"))).toBe(
+      true,
+    );
+    expect(statements.some((query) => query.includes('DELETE FROM'))).toBe(
+      false,
+    );
   });
 
   it('does not issue lifecycle writes when the teacher has no in-progress activity', async () => {

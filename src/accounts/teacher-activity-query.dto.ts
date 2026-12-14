@@ -3,7 +3,11 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsInt, IsOptional, Max, Min } from 'class-validator';
 
 export class TeacherActivityQueryDto {
-  @ApiPropertyOptional({ minimum: 1, default: 1, description: '頁碼，從 1 開始。' })
+  @ApiPropertyOptional({
+    minimum: 1,
+    default: 1,
+    description: '頁碼，從 1 開始。',
+  })
   @IsOptional()
   @Type(() => Number)
   @IsInt()

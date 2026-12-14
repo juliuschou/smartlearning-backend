@@ -76,17 +76,27 @@ describe('AccountsService.createTeacher', () => {
         accountId: 'account-1',
         status: 'ACTIVE',
       }),
-      activateInvitedTeacher: jest.fn().mockResolvedValue({ accountId: 'account-1', status: 'ACTIVE' }),
+      activateInvitedTeacher: jest
+        .fn()
+        .mockResolvedValue({ accountId: 'account-1', status: 'ACTIVE' }),
       disableTeacher: jest.fn().mockResolvedValue({
         accountId: 'account-1',
         status: 'DISABLED',
         endedSessionIds: [],
       }),
       listTeacherActivities: jest.fn().mockResolvedValue({
-        items: [], page: 1, limit: 20, totalItems: 0, totalPages: 0, hasNextPage: false,
+        items: [],
+        page: 1,
+        limit: 20,
+        totalItems: 0,
+        totalPages: 0,
+        hasNextPage: false,
       }),
       executeTeacherBatch: jest.fn().mockResolvedValue({
-        batchId: 'batch-id', operation: 'DISABLE', status: 'COMPLETED', itemCount: 1,
+        batchId: 'batch-id',
+        operation: 'DISABLE',
+        status: 'COMPLETED',
+        itemCount: 1,
         items: [{ accountId: 'account-1', status: 'APPLIED' }],
       }),
       updateTeacher: jest.fn().mockResolvedValue({
@@ -444,7 +454,12 @@ describe('AccountsService.createTeacher', () => {
       items: [{ accountId: 'account-1' }],
     } as TeacherBatchRequestDto;
     await expect(
-      service.executeTeacherBatch(input, 'batch-key-123', ['M03_WRITE'], adminId),
+      service.executeTeacherBatch(
+        input,
+        'batch-key-123',
+        ['M03_WRITE'],
+        adminId,
+      ),
     ).resolves.toMatchObject({ status: 'COMPLETED', itemCount: 1 });
     expect(repository.executeTeacherBatch).toHaveBeenCalledWith({
       idempotencyKey: 'batch-key-123',
@@ -457,12 +472,19 @@ describe('AccountsService.createTeacher', () => {
       service.executeTeacherBatch(input, 'short', ['M03_WRITE'], adminId),
     ).rejects.toMatchObject({ response: { code: 'IDEMPOTENCY_KEY_INVALID' } });
     await expect(
-      service.executeTeacherBatch(input, 'valid-key-123', ['M03_READ'], adminId),
+      service.executeTeacherBatch(
+        input,
+        'valid-key-123',
+        ['M03_READ'],
+        adminId,
+      ),
     ).rejects.toMatchObject({ response: { code: 'M03_PERMISSION_REQUIRED' } });
   });
 
   it('logs invitation preparation 503 safely without changing its response', async () => {
-    const log = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+    const log = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => {});
     const response = {
       code: 'AUTH_SERVICE_UNAVAILABLE',
       message: 'Authentication service is temporarily unavailable.',
@@ -470,16 +492,27 @@ describe('AccountsService.createTeacher', () => {
     const failure = new ServiceUnavailableException(response, {
       cause: new Error('fake-secret-do-not-log'),
     });
-    invitationPreflight.mockImplementationOnce(() => { throw failure; });
+    invitationPreflight.mockImplementationOnce(() => {
+      throw failure;
+    });
 
     try {
-      await expect(service.executeTeacherBatch(
-        { operation: 'RESEND_INVITATION', items: [{ accountId: 'account-1' }] },
-        'batch-key-123', ['M03_WRITE'], adminId,
-      )).rejects.toMatchObject({ status: 503, response });
-      expect(log.mock.calls).toEqual([[
-        'Teacher batch operation failed: stage=invitation_preparation reason=dependency_unavailable.',
-      ]]);
+      await expect(
+        service.executeTeacherBatch(
+          {
+            operation: 'RESEND_INVITATION',
+            items: [{ accountId: 'account-1' }],
+          },
+          'batch-key-123',
+          ['M03_WRITE'],
+          adminId,
+        ),
+      ).rejects.toMatchObject({ status: 503, response });
+      expect(log.mock.calls).toEqual([
+        [
+          'Teacher batch operation failed: stage=invitation_preparation reason=dependency_unavailable.',
+        ],
+      ]);
       expect(repository.executeTeacherBatch).not.toHaveBeenCalled();
     } finally {
       log.mockRestore();

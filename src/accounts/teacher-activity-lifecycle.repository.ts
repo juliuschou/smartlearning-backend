@@ -17,9 +17,15 @@ export class TeacherActivityLifecycleRepository {
 
   async endHostedActivitiesInTransaction(
     transaction: Prisma.TransactionClient,
-    input: { hostUserId: string; actorUserId: string; idempotencyPrefix: string },
+    input: {
+      hostUserId: string;
+      actorUserId: string;
+      idempotencyPrefix: string;
+    },
   ): Promise<EndHostedActivitiesResult> {
-    const sessions = await transaction.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+    const sessions = await transaction.$queryRaw<
+      Array<{ id: string }>
+    >(Prisma.sql`
       SELECT id::text AS id
       FROM app.teaching_session
       WHERE host_user_id = ${input.hostUserId}::uuid
@@ -46,10 +52,14 @@ export class TeacherActivityLifecycleRepository {
    * activity in its own transaction; the caller then applies all account
    * changes in one separate all-or-nothing transaction.
    */
-  async endHostedActivitiesForBatch(
-    input: { hostUserId: string; actorUserId: string; idempotencyPrefix: string },
-  ): Promise<EndHostedActivitiesResult> {
-    const sessions = await this.prismaService.client.$queryRaw<Array<{ id: string }>>(
+  async endHostedActivitiesForBatch(input: {
+    hostUserId: string;
+    actorUserId: string;
+    idempotencyPrefix: string;
+  }): Promise<EndHostedActivitiesResult> {
+    const sessions = await this.prismaService.client.$queryRaw<
+      Array<{ id: string }>
+    >(
       Prisma.sql`
         SELECT id::text AS id
         FROM app.teaching_session
@@ -80,7 +90,9 @@ export class TeacherActivityLifecycleRepository {
     transaction: Prisma.TransactionClient,
     input: { sessionId: string; actorUserId: string; idempotencyKey: string },
   ): Promise<boolean> {
-    const rows = await transaction.$queryRaw<Array<{ status: string }>>(Prisma.sql`
+    const rows = await transaction.$queryRaw<
+      Array<{ status: string }>
+    >(Prisma.sql`
       SELECT status::text AS status
       FROM app.teaching_session
       WHERE id = ${input.sessionId}::uuid
@@ -90,7 +102,9 @@ export class TeacherActivityLifecycleRepository {
     if (!session || session.status === 'ENDED') return false;
     if (session.status !== 'IN_PROGRESS') return false;
 
-    const leases = await transaction.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+    const leases = await transaction.$queryRaw<
+      Array<{ id: string }>
+    >(Prisma.sql`
       SELECT id::text AS id
       FROM app.control_lease
       WHERE session_id = ${input.sessionId}::uuid

@@ -29,7 +29,13 @@ export class TeacherBatchItemDto {
   @IsUUID()
   accountId!: string;
 
-  @ApiProperty({ enum: ROLE_CODES, isArray: true, required: false, minItems: 1, maxItems: 2 })
+  @ApiProperty({
+    enum: ROLE_CODES,
+    isArray: true,
+    required: false,
+    minItems: 1,
+    maxItems: 2,
+  })
   @IsOptional()
   @IsArray()
   @ArrayMinSize(1)
@@ -55,7 +61,8 @@ class BatchItemsMatchOperation implements ValidatorConstraintInterface {
   }
 
   defaultMessage(args?: ValidationArguments): string {
-    return args?.object && (args.object as TeacherBatchRequestDto).operation === 'ASSIGN_ROLES'
+    return args?.object &&
+      (args.object as TeacherBatchRequestDto).operation === 'ASSIGN_ROLES'
       ? 'Every role-assignment item must include a non-empty roleCodes set.'
       : 'roleCodes is allowed only for ASSIGN_ROLES operations.';
   }
