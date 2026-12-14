@@ -176,7 +176,9 @@ export class AuthController {
     status: 503,
     description: '驗證服務目前無法使用。',
   })
-  validateSession(@Req() request: AuthenticatedRequest): LoginSessionResponseDto {
+  validateSession(
+    @Req() request: AuthenticatedRequest,
+  ): LoginSessionResponseDto {
     const { roleCodes, permissionCodes } = request.auth.permissionSnapshot;
     return { authenticated: true, roleCodes, permissionCodes };
   }

@@ -5,10 +5,12 @@ export const MODULE_PERMISSION_CODES = {
   M03_WRITE: 'M03_WRITE',
   M04_READ: 'M04_READ',
   M04_WRITE: 'M04_WRITE',
+  M05_READ: 'M05_READ',
+  M05_WRITE: 'M05_WRITE',
 } as const;
 
 export type PermissionAction = {
-  method: 'GET' | 'POST' | 'PATCH' | 'PUT';
+  method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
   route: string;
   permissionCode: string;
 };
@@ -110,5 +112,60 @@ export const PERMISSION_ACTION_MAP: readonly PermissionAction[] = [
     method: 'PUT',
     route: '/permissions/roles/:roleCode',
     permissionCode: MODULE_PERMISSION_CODES.M04_WRITE,
+  },
+  {
+    method: 'GET',
+    route: '/question-sets',
+    permissionCode: MODULE_PERMISSION_CODES.M05_READ,
+  },
+  {
+    method: 'GET',
+    route: '/question-sets/:questionSetId',
+    permissionCode: MODULE_PERMISSION_CODES.M05_READ,
+  },
+  {
+    method: 'POST',
+    route: '/question-sets',
+    permissionCode: MODULE_PERMISSION_CODES.M05_WRITE,
+  },
+  {
+    method: 'PATCH',
+    route: '/question-sets/:questionSetId',
+    permissionCode: MODULE_PERMISSION_CODES.M05_WRITE,
+  },
+  {
+    method: 'DELETE',
+    route: '/question-sets/:questionSetId',
+    permissionCode: MODULE_PERMISSION_CODES.M05_WRITE,
+  },
+  {
+    method: 'POST',
+    route: '/question-sets/:questionSetId/restore',
+    permissionCode: MODULE_PERMISSION_CODES.M05_WRITE,
+  },
+  {
+    method: 'POST',
+    route: '/question-sets/:questionSetId/copy',
+    permissionCode: MODULE_PERMISSION_CODES.M05_WRITE,
+  },
+  {
+    method: 'PUT',
+    route: '/question-sets/:questionSetId/tags',
+    permissionCode: MODULE_PERMISSION_CODES.M05_WRITE,
+  },
+  {
+    method: 'POST',
+    route: '/question-sets/:questionSetId/questions',
+    permissionCode: MODULE_PERMISSION_CODES.M05_WRITE,
+  },
+  {
+    method: 'PATCH',
+    route: '/question-sets/:questionSetId/questions/:questionId',
+    permissionCode: MODULE_PERMISSION_CODES.M05_WRITE,
+  },
+  {
+    method: 'DELETE',
+    route: '/question-sets/:questionSetId/questions/:questionId',
+    permissionCode: MODULE_PERMISSION_CODES.M05_WRITE,
   },
 ];
