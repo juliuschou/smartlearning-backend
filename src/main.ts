@@ -11,6 +11,7 @@ async function bootstrap(): Promise<void> {
   authConfig.assertSessionDurations();
   void authConfig.cookieSigningSecret;
   const allowedOrigins = authConfig.allowedOrigins;
+  void authConfig.publicAppUrl;
 
   app.use(cookieParser());
   app.enableCors({
@@ -20,7 +21,7 @@ async function bootstrap(): Promise<void> {
     },
     credentials: true,
     methods: ['GET', 'POST', 'PATCH', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'X-CSRF-Token'],
+    allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'Idempotency-Key'],
   });
   app.useGlobalPipes(
     new ValidationPipe({

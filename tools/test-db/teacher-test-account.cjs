@@ -41,7 +41,7 @@ function validatePassword(value) {
 
 function accountNameFor(runId, email) {
   const suffix = crypto.createHash('sha256').update(`${runId}:${email.toLowerCase()}`).digest('hex').slice(0, 20);
-  return `uitest-${suffix}`;
+  return `teacher-test-${suffix}`;
 }
 
 async function promptLine(label, { hidden = false } = {}) {
@@ -119,7 +119,7 @@ async function provisionAccount({ runId, email, name, password, client, hashPass
   try {
     const role = await client.query(
       `INSERT INTO app.role (role_code, name, description, is_system_reserved, status)
-       VALUES ('TEACHER', '老師', 'Local UI integration test role', TRUE, 'ENABLED'::app.role_status_e)
+       VALUES ('TEACHER', '老師', 'Local teacher account test role', TRUE, 'ENABLED'::app.role_status_e)
        ON CONFLICT (role_code) DO NOTHING
        RETURNING id, name, is_system_reserved, status`,
     );
@@ -211,7 +211,7 @@ async function withTarget(runId, requireEmpty, operation) {
 async function main() {
   const [action, runId] = process.argv.slice(2);
   if (action === '--help' || action === 'help') {
-    process.stdout.write('用法：node tools/test-db/ui-test-account.cjs <create|revoke> <run-id>\n');
+    process.stdout.write('用法：node tools/test-db/teacher-test-account.cjs <create|revoke> <run-id>\n');
     return;
   }
   if (!['create', 'revoke'].includes(action) || !runId) {

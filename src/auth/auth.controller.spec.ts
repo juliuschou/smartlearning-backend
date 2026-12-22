@@ -19,6 +19,8 @@ describe('AuthController', () => {
     getOwnProfile: jest.fn(),
     updateOwnProfile: jest.fn(),
     changeOwnPassword: jest.fn(),
+    activateTeacherInvitation: jest.fn(),
+    verifyEmail: jest.fn(),
   };
   const passwordResetService = {
     requestPasswordReset: jest.fn(),
@@ -90,6 +92,8 @@ describe('AuthController', () => {
       phone: null,
     });
     authService.changeOwnPassword.mockResolvedValue(undefined);
+    authService.activateTeacherInvitation.mockResolvedValue(undefined);
+    authService.verifyEmail.mockResolvedValue(undefined);
     passwordResetService.requestPasswordReset.mockResolvedValue({
       message:
         'If the account is eligible, password reset instructions will be sent.',
@@ -164,7 +168,7 @@ describe('AuthController', () => {
     );
   });
 
-  it('returns only authentication state from the session validation endpoint', async () => {
+  it('returns authentication state with the session permission snapshot', async () => {
     const response = await request(app.getHttpServer())
       .get('/auth/login-session')
       .set('Cookie', 'sl_session=valid-session-credential')
@@ -172,7 +176,11 @@ describe('AuthController', () => {
     expect(authService.validateSession).toHaveBeenCalledWith(
       'valid-session-credential',
     );
-    expect(response.body).toEqual({ authenticated: true });
+    expect(response.body).toEqual({
+      authenticated: true,
+      roleCodes: [],
+      permissionCodes: [],
+    });
   });
 
   it('reads and updates only the authenticated account profile', async () => {
@@ -237,6 +245,27 @@ describe('AuthController', () => {
       .send({ email: 'user@example.test', accountId: 'someone-else' })
       .expect(400);
     expect(passwordResetService.requestPasswordReset).not.toHaveBeenCalled();
+  });
+
+  it('activates an invited teacher with a one-time token and password', async () => {
+    const token = 'a'.repeat(43);
+    await request(app.getHttpServer())
+      .post('/auth/invitation/activate')
+      .send({ token, newPassword: 'new-password' })
+      .expect(204);
+    expect(authService.activateTeacherInvitation).toHaveBeenCalledWith(
+      token,
+      'new-password',
+    );
+  });
+
+  it('verifies an updated email with a one-time token', async () => {
+    const token = 'a'.repeat(43);
+    await request(app.getHttpServer())
+      .post('/auth/email/verify')
+      .send({ token })
+      .expect(204);
+    expect(authService.verifyEmail).toHaveBeenCalledWith(token);
   });
 
   it('changes password for the authenticated account without returning secrets', async () => {

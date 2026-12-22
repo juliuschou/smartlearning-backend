@@ -45,6 +45,16 @@ export class PasswordResetService {
     return { message: PASSWORD_RESET_ACCEPTED_MESSAGE };
   }
 
+  async requestPasswordResetForManagedAccount(
+    email?: string,
+  ): Promise<{ message: string }> {
+    // For unknown teacher IDs, validate the same delivery configuration and return
+    // the same accepted response without creating a credential or outbox job.
+    this.mail.assertQueueConfiguration();
+    if (!email) return { message: PASSWORD_RESET_ACCEPTED_MESSAGE };
+    return this.requestPasswordReset(email);
+  }
+
   async resetPassword(token: string, newPassword: string): Promise<void> {
     if (!isValidPasswordInput(newPassword)) {
       throw new BadRequestException({

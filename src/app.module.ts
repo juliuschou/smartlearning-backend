@@ -4,6 +4,8 @@ import { AuthModule } from './auth/auth.module';
 import { PrismaModule } from './database/prisma.module';
 import { RolesModule } from './roles/roles.module';
 import { AccountsModule } from './accounts/accounts.module';
+import { QuestionSetsModule } from './question-sets/question-sets.module';
+import { ActivitiesModule } from './activities/activities.module';
 
 @Module({
   imports: [
@@ -17,6 +19,8 @@ import { AccountsModule } from './accounts/accounts.module';
     AuthModule,
     RolesModule,
     AccountsModule,
+    QuestionSetsModule,
+    ActivitiesModule,
   ],
 })
 export class AppModule {}

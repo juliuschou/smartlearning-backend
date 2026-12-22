@@ -17,6 +17,8 @@ describe('ResetMailService', () => {
       EMAIL_OUTBOX_ENABLED: 'true',
       RESET_OUTBOX_ENCRYPTION_KEY: key,
       PASSWORD_RESET_URL: 'https://app.example.test/reset',
+      EMAIL_VERIFICATION_URL: 'https://app.example.test/verify',
+      TEACHER_INVITATION_URL: 'https://app.example.test/invite',
       GMAIL_SMTP_USER: 'sender@example.test',
       GMAIL_SMTP_APP_PASSWORD: 'app-password-for-test',
     };
@@ -36,6 +38,35 @@ describe('ResetMailService', () => {
 
     expect(encrypted.encryptedPayload).not.toContain('opaque');
     expect(service.decryptPayload(encrypted)).toEqual(payload);
+  });
+
+  it('encrypts verification mail payloads and keeps the token in the URL fragment', () => {
+    const token = 'a'.repeat(43);
+    const url = new URL(service.buildEmailVerificationUrl(token));
+    const payload = {
+      recipient: 'new@example.test',
+      verificationUrl: url.toString(),
+    };
+    const encrypted = service.encryptPayload(payload);
+
+    expect(url.search).toBe('');
+    expect(new URLSearchParams(url.hash.slice(1)).get('token')).toBe(token);
+    expect(encrypted.encryptedPayload).not.toContain(token);
+    expect(service.decryptPayload(encrypted, 'EMAIL_VERIFICATION')).toEqual(
+      payload,
+    );
+  });
+
+  it('validates invitation mail configuration and keeps its token in the fragment', () => {
+    service.assertTeacherInvitationConfiguration();
+    const token = 'a'.repeat(43);
+    const url = new URL(service.buildTeacherInvitationUrl(token));
+
+    expect(url.search).toBe('');
+    expect(new URLSearchParams(url.hash.slice(1)).get('token')).toBe(token);
+    values.TEACHER_INVITATION_URL =
+      'https://user:password@app.example.test/invite';
+    expect(() => service.buildTeacherInvitationUrl(token)).toThrow();
   });
 
   it('rejects tampering with the encrypted payload', () => {

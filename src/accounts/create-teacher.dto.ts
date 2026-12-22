@@ -1,3 +1,4 @@
+import { ApiProperty } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
   IsEmail,
@@ -5,7 +6,9 @@ import {
   IsString,
   Matches,
   MaxLength,
-  MinLength,
+  Validate,
+  ValidatorConstraint,
+  ValidatorConstraintInterface,
 } from 'class-validator';
 
 // M03 老師基本資料規則：姓名必填，去除前後空白後 1–100 個 Unicode code point。
@@ -19,13 +22,28 @@ export function isValidAccountName(value: string): boolean {
   return /^[A-Za-z0-9._-]{3,32}$/.test(value);
 }
 
+@ValidatorConstraint({ name: 'teacherNameCodePoints', async: false })
+class TeacherNameCodePointsConstraint implements ValidatorConstraintInterface {
+  validate(value: unknown): boolean {
+    return typeof value === 'string' && isValidNameInput(value);
+  }
+
+  defaultMessage(): string {
+    return 'name must contain between 1 and 100 Unicode code points';
+  }
+}
+
 export class CreateTeacherDto {
+  @ApiProperty({
+    description: '姓名，去除首尾空白後 1–100 個 Unicode code point。',
+    minLength: 1,
+    maxLength: 100,
+  })
   @Transform(({ value }: { value: unknown }) =>
     typeof value === 'string' ? value.trim() : value,
   )
   @IsString()
-  @MinLength(1)
-  @MaxLength(100)
+  @Validate(TeacherNameCodePointsConstraint)
   name!: string;
 
   @Transform(({ value }: { value: unknown }) =>

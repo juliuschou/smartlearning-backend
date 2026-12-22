@@ -43,7 +43,21 @@ Postgres 密碼不放入容器環境或命令列。建立時由權限為 `0400` 
 
 若建立中途失敗，狀態會留為 `creating`，新 run 的資源可能部分建立；工具會保留它們供診斷，不會自動刪除。若該 run 容器仍健康，且 `resume` 的精確身分檢查與 migration 前「只有 PostgreSQL 系統 schema、沒有使用者資料表」檢查通過，可用 `npm run db:test:resume -- <run-id>` 續跑。若資料庫已改變、容器不健康或身份不符，停止並先唯讀盤點；任何移除動作都需另行授權。
 
-## 手動登入 UI 的測試帳號（與自動整合測試分開）
+## 老師分頁整合測試：明確使用已有資料的專用 run
+
+此例外只適用於 45 筆老師分頁測試。須確認既有 run 為專用本機測試資料庫，且允許此測試暫時寫入及清理自己的 fixture。套件仍核對指定 run 的容器、資料卷、連線及 migration，不接受 dev、正式或共用資料庫。
+
+```sh
+RUN_ID='貼上指定的測試 run_id'
+TEST_TEACHER_PAGINATION_ALLOW_EXISTING=1 TEST_DB_RUN_ID="$RUN_ID" NODE_ENV=test \
+  npm run test:integration -- --runTestsByPath test/teacher-pagination.integration-spec.ts
+```
+
+不要在上述指令前串接 `db:test:assert-integration`：該指令及其他寫入型整合測試仍要求乾淨基線。未設定 `TEST_TEACHER_PAGINATION_ALLOW_EXISTING=1` 時，此套件也要求空基線。測試預設清理本次建立的 fixture，不寄信。
+
+若要在測試成功後保留這 45 筆老師供 UI 驗收，在同一指令加上 `TEST_TEACHER_PAGINATION_KEEP_TEACHERS=1`。暫時管理者與登入 session 仍會清理；分頁案例未通過時不保留老師。成功後可在連到同一 run 的 UI 搜尋終端機印出的標記。每次成功執行都會新增一批 45 筆；不會取代先前的批次。保留資料後，不可將此 run 當成乾淨整合測試基線。
+
+## 手動登入 UI 的測試老師帳號（與自動整合測試分開）
 
 登入頁不會提供預設帳密；忘記密碼也尚未實作。`test/auth.integration-spec.ts` 的隨機帳密只在自動測試程序中短暫存在，測試後清除，不能用來手動登入。若要在瀏覽器驗證登入，請用**專用的本機 UI 測試 DB run**，建立自己知道密碼的 `TEACHER` 帳號：
 
@@ -53,7 +67,7 @@ Postgres 密碼不放入容器環境或命令列。建立時由權限為 `0400` 
    ```sh
    RUN_ID='貼上 db:test:up 輸出的 run_id'
    npm run db:test:assert-integration -- "$RUN_ID"
-   npm run db:test:ui-account:create -- "$RUN_ID"
+   npm run db:test:teacher-account:create -- "$RUN_ID"
    ```
 
    這會在該 run 建立 `ACTIVE`、Email 已驗證、僅具 `TEACHER` 角色的本機測試帳號；不會建立 `SYSTEM_ADMIN`。帳號名稱由工具依 run ID 與 Email 產生。Email 或帳號名稱已存在時，工具拒絕修改既有帳號。
@@ -73,9 +87,39 @@ Postgres 密碼不放入容器環境或命令列。建立時由權限為 `0400` 
 4. 完成驗證後可精確停用該 run 建立的測試帳號並撤銷它的有效 session：
 
    ```sh
-   npm run db:test:ui-account:revoke -- "$RUN_ID"
+   npm run db:test:teacher-account:revoke -- "$RUN_ID"
    ```
 
    工具會要求輸入建立時相同的 Email，並要求輸入 `DISABLE` 確認。它不刪除帳號或 role，也不刪除 DB/volume；整個 disposable DB 的保留／移除仍依獨立核准流程處理。
 
 **重要：**佈建帳號後，此 DB 不再是乾淨基線。不得再對這個 run 執行 `db:test:assert-integration` 或把它拿來跑要求空 DB 的 `test:integration`；自動化 PostgreSQL 整合測試必須另建全新 run。UI 測試 DB 不要與開發、共用或正式環境共用。
+## 在 UI 看到「資訊安全基礎」題庫（M05 驗收 seed）
+
+整合測試會在 `afterAll` 精確刪除自己的 fixture，跑完後 UI 自然是空清單。若要在 UI 驗收時看到
+「維護題庫：資訊安全基礎」那份資料，用專用 seed 工具把它建立在**你自己的 UI 登入帳號**名下：
+
+```sh
+RUN_ID='貼上指定的測試 run_id'
+npm run db:test:question-set:create -- "$RUN_ID" 'xyz@gmail.com'
+```
+
+工具行為與界線：
+
+- 先執行 `assertTestTarget` 驗證 run 身分、容器、volume、loopback port 與 migration ledger；
+  **不要求乾淨基線**，因此可在已有人工 UI 資料的專用 run 上使用。
+- 連線後再次核對 `current_database() = smartlearning_test`；dev／共用資料庫一律拒絕。
+- owner 必須是該 run 內既有的 `ACTIVE` TEACHER 帳號，且角色具備 `M05_READ`／`M05_WRITE`；
+  工具不改密碼、不改角色、不建立帳號。
+- 建立內容：題庫「資訊安全基礎」（主題「資訊安全」、描述「授課用基本概念題庫」、標籤 `新人訓練`、`資安`），
+  以及單選、多選、投票各一題；所有寫入在同一交易內完成。
+- 同名題庫已存在時整批拒絕，不重複建立。
+
+撤銷（只刪除本工具建立的題庫、其題目／選項與已無引用的專屬標籤）：
+
+```sh
+npm run db:test:question-set:revoke -- "$RUN_ID" 'xyz@gmail.com' '<question-set-id>'
+```
+
+`questionSetId` 由 create 指令輸出。撤銷不刪除帳號、其他題庫或整個 DB。
+
+seed 後此 run 仍**不是**乾淨整合測試基線；要求空 DB 的套件請另建全新 run。

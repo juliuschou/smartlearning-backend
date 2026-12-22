@@ -1,5 +1,11 @@
 # Lessons
 
+## 直接寫入的整合測試 fixture 也要符合資料庫約束
+
+- **Failure mode:** 老師分頁 fixture 初稿省略 `password_hash`，但直接以 Prisma 建立帳號時不會經過建立老師的服務。
+- **Detection signal:** `prisma/schema.prisma` 標示該欄位必填，初始 migration 另有限制雜湊長度的 CHECK。
+- **Prevention rule:** 新增直接寫入的 fixture 時，先比對 Prisma 必填欄位與 migration 的 CHECK，並讓離線編譯涵蓋整合測試檔；使用既有合成帳號的雜湊，不引入真實憑證。
+
 ## PostgreSQL 系統 schema 不應誤判為使用者資料
 
 - **Failure mode:** 新建 PostgreSQL DB 的空資料驗收查詢只排除 `pg_catalog` 與 `information_schema`，漏掉 `pg_toast` 等以 `pg_` 開頭的系統 schema，讓乾淨資料庫被錯誤判為非空。
@@ -42,9 +48,72 @@
 - **Prevention rule:** 普通文字輸入直接使用 `rl.question(提示字串, callback)`；隱藏輸入則在切換 raw mode 後輸出明確提示。每個互動步驟都要有可見提示，且非 TTY 時安全拒絕。
 - **Tripwire:** 對互動式 CLI 檢查每個 `question` 都帶非空提示；人工驗收時確認第一個提示在輸入前可見，不能只以非互動測試通過代表 UX 已驗證。
 
+## Jest mock 的一次性回傳值需先清空舊佇列
+
+- **Failure mode:** 測試在 `mockResolvedValueOnce()` 已排入預設回傳值後，再追加特定情境的回傳序列，結果情境資料落在舊佇列之後，讓不變條件測試走錯分支。
+- **Detection signal:** 預期拒絕的交易測試反而成功，檢查發現被測 query 收到的是前一個測試設定或預設 mock 結果。
+- **Prevention rule:** 對同一個 mock 重新安排有順序的回傳值前先呼叫 `mockReset()`，再逐項設定 lock、目標資料與 aggregate query 的結果。
+- **Tripwire:** 寫有多個 `$queryRaw` 呼叫的交易測試時，逐次核對每個 mock 回傳值對應的 query 順序，並在首個 domain error 測試中驗證寫入 mock 未被呼叫。
+
 ## 更新 task checklist 前必須保留既有歷史
 
 - **Failure mode:** 以整檔 Write 建立新任務區塊，覆寫了累積中的 `tasks/todo.md` 歷史紀錄。
 - **Detection signal:** `git diff --stat` 顯示 todo 檔大量刪除，遠超本次新增任務區塊。
 - **Prevention rule:** 更新任務追蹤前先讀取完整檔案；以精確 Edit 在尾端附加區塊，不得用 Write 替換累積檔案。若發現覆寫，保留證據並取得使用者同意後才從基準版本恢復。
 - **Tripwire:** 修改前後比對 `git diff --numstat -- tasks/todo.md`；若刪除行數非預期，停止交付並先確認恢復方案。
+
+## 新增測試檔前先確認路徑是否已有內容
+
+- **Failure mode:** 以 `Write` 建立測試檔時，未先讀取同名既有檔案，覆蓋了原有驗收案例。
+- **Detection signal:** `git diff` 顯示既有測試大量刪除，或工作樹初始狀態與目前檔案清單不一致。
+- **Prevention rule:** 寫入前先 `Read` 目標路徑；若檔案存在，以精確 `Edit` 補充測試，不以新檔內容取代整檔。建立後檢查 diff 確認舊案例保留。
+- **Tripwire:** 對每個新測試檔確認 `git status` 與 `git diff --stat -- <path>`；任何非預期刪除都先恢復既有測試再繼續。
+
+## Raw SQL alias 必須與 TypeScript row 型別同步
+
+- **Failure mode:** 變更 Raw SQL SELECT alias 後，未同步 `$queryRaw<T>` 的 row 欄位型別，導致 TypeScript 仍以舊欄位名稱推論，編譯失敗。
+- **Detection signal:** typecheck 回報 row property 不存在，雖 SQL 已輸出新 alias，泛型型別或 mock fixture 仍使用舊欄位名稱。
+- **Prevention rule:** 修改 raw-query SELECT alias 時，同步更新 query result generic、資料轉換和所有 mock fixtures；以 typecheck 和 repository unit test 驗證。
+- **Tripwire:** 對新增／改名 alias 搜尋舊欄位名，確認 SQL alias、泛型 property、service access 及測試 mock 完全一致。
+
+## Nest feature module 必須匯入 controller guard 與 repository 依賴
+
+- **Failure mode:** 新增 `ActivitiesModule` 時只註冊 controller/service/repository，未匯入提供 `AuthSessionGuard`、`AuthConfig` 與 `PrismaService` 的 `AuthModule`／`PrismaModule`；模組單元測試以 mock guard 通過，但完整 AppModule bootstrap 在 integration suite 失敗。
+- **Detection signal:** 使用 `AppModule` 建立測試應用時，Nest 回報 feature module 無法解析 controller guard 或 repository dependency。
+- **Prevention rule:** 新 feature module 對照最近似的既有 module，明確匯入依賴 provider 所屬 module；至少保留一個透過真實 `AppModule` bootstrap 的 integration test，避免只以 mock guard 的 OpenAPI unit spec 當成模組 wiring 驗證。
+- **Tripwire:** 每個新 controller/module 在 integration setup 中由 `AppModule` 建立一次；若測試只提供 mock service/guard，需另外驗證實際 module dependency graph。
+
+## PostgreSQL JSONB builder 的 bind parameter 要有明確型別
+
+- **Failure mode:** Raw SQL 將 Prisma bind parameter 直接傳給 `jsonb_build_object`，PostgreSQL extended query protocol 無法推斷該參數型別，導致交易以 `could not determine data type of parameter` 失敗。
+- **Detection signal:** PostgreSQL 記錄指出錯誤發生在 `jsonb_build_object` 的未定型參數；整個交易回滾，API 只回一般化服務錯誤。
+- **Prevention rule:** JSONB builder 中每個由客戶端或程式傳入的 bind value 都明確 cast（例如 `::text`、`::integer`）；不要依賴 JS 值型別推斷 PostgreSQL bind type。
+- **Tripwire:** 對新增／修改的 `jsonb_build_object` 搜尋 `${...}` interpolation，確認每個參數都有 SQL 型別 cast，並用 disposable PostgreSQL integration test 覆蓋該查詢。
+
+## SQL enum literal 必須以 schema 定義為準
+
+- **Failure mode:** Repository 以直覺使用 `SETTLED` 作為結算完成值，但資料庫 enum 僅定義 `PENDING` 與 `COMPLETED`，使分組重建查詢以 invalid enum value 失敗。
+- **Detection signal:** Disposable PostgreSQL log 回報 `invalid input value for enum ...`；TypeScript enum／字串常數檢查未涵蓋 raw SQL literal。
+- **Prevention rule:** 撰寫 raw SQL enum literal 前，對照 Prisma enum 與 migration `CREATE TYPE ... AS ENUM` 的實際值；不要依業務語意自行推導名稱。
+- **Tripwire:** 對 migration 中 enum label 集合做 literal 搜尋，或以 SQL integration test 實際執行各 enum 分支；repository mock tests 不足以驗證 enum literal。
+
+## 部分更新 API 不可要求「成對」的選填欄位
+
+- **Failure mode:** `PATCH /activities/:id/settings` 要求 `teamCount` 與 `teamNames` 必須同時提供；前端只在 TEAM 模式送 `teamNames`，導致任何 TEAM 活動的設定保存一律 400。整合測試都送成對參數，因此測試全綠。
+- **Detection signal:** UI 只顯示通用驗證文案；後端實際回 `M06_VALIDATION_FAILED`，但前端把 400/422 一律換成「不符合欄位或契約規則」，看不出被哪條規則擋下。
+- **Prevention rule:** PATCH 的選填欄位不可要求其他選填欄位一起出現；由唯一來源欄位（此例 `teamNames`）推導衍生值（`teamCount`），衍生欄位只做一致性比對。前端也應在錯誤映射保留後端 `code`，不要只依 HTTP status 給通用文案。
+- **Tripwire:** 為每個 PATCH 端點補一條「只送單一選填欄位」的測試；前端測試斷言實際送出的 payload 形狀，而非只斷言 API 被呼叫。
+
+## 必要設定變數必須同時出現在範例環境檔，缺少時要能定位
+
+- **Failure mode:** `ActivitiesController` 的加入資訊端點依賴 `PUBLIC_APP_URL`，但該變數不存在於任何 `.env*`、也不在 `.env.example`／`.env.development.example`／`.env.test.example`。任何人照範例建立環境後，按下「產生加入資訊」一律得到泛用 503，且沒有任何線索指向缺少哪個設定。
+- **Detection signal:** 功能完全不可用但沒有明確錯誤；`grep PUBLIC_APP_URL` 只在程式碼命中、環境檔零命中。
+- **Prevention rule:** 程式新增 `process.env.X` 讀取時，同一個變更內必須同步更新所有 `.env*.example`；缺少設定時以允許清單中的「設定名稱」寫入伺服器日誌，對外維持通用 503，不洩漏值或內部細節。
+- **Tripwire:** 對 `src` 的 `process.env.*` 讀取做一次比對，確認每個名稱都存在於 `.env.example`；為缺少設定與正常設定各寫一個 controller 測試。
+
+## 前端判斷破壞性操作，必須依該筆資料自身的狀態
+
+- **Failure mode:** 「產生加入資訊」按鈕以「右側明細是否剛好開著且已載入加入資訊」決定 create 或 rotate。未開明細時，已有 PIN 的活動仍走 create，而後端 create 同樣會作廢舊的一組 —— 使用者未經確認就讓學生手上的 PIN 失效。
+- **Detection signal:** 清單列表 API 未回傳加入資訊狀態，前端只能借用明細面板狀態做判斷；破壞性操作沒有 `window.confirm`。
+- **Prevention rule:** 破壞性／不可逆操作必須以「該筆資料列自身的狀態」決定語意，不可依賴另一個面板是否開啟的副狀態；若列表缺少判斷所需欄位，應在 API 契約補上（此例 `hasJoinInformation`），而不是讓前端猜。
+- **Tripwire:** 為每個破壞性列操作寫測試，斷言「不開啟明細面板」時按鈕語意與確認視窗仍正確。

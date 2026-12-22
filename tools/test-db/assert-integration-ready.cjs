@@ -86,8 +86,11 @@ function loadTarget(runId) {
   return { runRecord, config, databaseUrl: config.DATABASE_URL };
 }
 
-async function assertTestTarget(runId, { requireEmpty = false } = {}) {
+async function assertTestTarget(runId, { requireEmpty = false, expectedDatabaseUrl } = {}) {
   const { runRecord, config, databaseUrl } = loadTarget(runId);
+  if (expectedDatabaseUrl !== undefined && databaseUrl !== expectedDatabaseUrl) {
+    fail('Test database configuration changed before verification.');
+  }
   if (run('docker', ['context', 'show']) !== 'default') {
     fail('Docker context changed; refusing to target an unverified engine.');
   }

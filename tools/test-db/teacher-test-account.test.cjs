@@ -10,7 +10,7 @@ const {
   validatePassword,
   provisionAccount,
   revokeAccount,
-} = require('./ui-test-account.cjs');
+} = require('./teacher-test-account.cjs');
 
 test('requires an exact, clean test run record before allowing a target', () => {
   const runId = '20261115-abcd1234';
@@ -51,7 +51,7 @@ test('validates login inputs using the auth password bounds', () => {
 
 test('derives a deterministic, non-secret account name scoped to run and email', () => {
   const name = accountNameFor('20261115-abcd1234', 'teacher@example.test');
-  assert.match(name, /^uitest-[a-f0-9]{20}$/);
+  assert.match(name, /^teacher-test-[a-f0-9]{20}$/);
   assert.equal(name, accountNameFor('20261115-abcd1234', 'TEACHER@example.test'));
   assert.notEqual(name, accountNameFor('another-run-123', 'teacher@example.test'));
 });

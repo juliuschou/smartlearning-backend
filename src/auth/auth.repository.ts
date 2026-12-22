@@ -7,6 +7,7 @@ import {
   user_status_e,
 } from '../../generated/prisma-app/client';
 import { PrismaService } from '../database/prisma.service';
+import { lockRoleIntegrityInvariants } from '../roles/role-invariants';
 import { PermissionSnapshot } from './auth.types';
 
 export interface AccountForLogin {
@@ -76,6 +77,113 @@ export class AuthRepository {
       roleCodes: validRoles.map((role) => role.role_code).sort(),
       permissionCodes: [...permissionCodes].sort(),
     };
+  }
+
+  async consumeTeacherInvitation(input: {
+    tokenHash: string;
+    passwordHash: string;
+  }): Promise<boolean> {
+    return this.prismaService.client.$transaction(async (transaction) => {
+      await lockRoleIntegrityInvariants(transaction);
+      const candidates = await transaction.$queryRaw<
+        Array<{
+          id: string;
+          userAccountId: string;
+          accountStatus: string;
+          hasEffectiveTeacherRole: boolean;
+        }>
+      >(Prisma.sql`
+        SELECT link.id,
+          link.user_account_id::text AS "userAccountId",
+          account.status::text AS "accountStatus",
+          EXISTS (
+            SELECT 1
+            FROM app.user_role AS assignment
+            JOIN app.role AS assigned_role ON assigned_role.id = assignment.role_id
+            WHERE assignment.user_account_id = account.id
+              AND assigned_role.status = 'ENABLED'::app.role_status_e
+              AND assigned_role.role_code = 'TEACHER'
+          ) AS "hasEffectiveTeacherRole"
+        FROM app.one_time_link AS link
+        JOIN app.user_account AS account ON account.id = link.user_account_id
+        WHERE link.token_hash = ${input.tokenHash}
+          AND link.kind = 'INVITATION'::app.one_time_link_kind_e
+          AND link.status = 'PENDING'::app.link_status_e
+          AND link.used_at IS NULL
+          AND link.superseded_at IS NULL
+          AND link.expires_at > statement_timestamp()
+        FOR UPDATE OF link, account
+      `);
+      const candidate = candidates[0];
+      if (
+        !candidate ||
+        candidate.accountStatus !== 'INVITED' ||
+        !candidate.hasEffectiveTeacherRole
+      ) {
+        return false;
+      }
+
+      const consumed = await transaction.$executeRaw(Prisma.sql`
+        UPDATE app.one_time_link
+        SET status = 'USED'::app.link_status_e,
+            used_at = statement_timestamp()
+        WHERE id = ${candidate.id}::uuid
+          AND status = 'PENDING'::app.link_status_e
+          AND expires_at > statement_timestamp()
+      `);
+      if (consumed !== 1) return false;
+
+      const activated = await transaction.$executeRaw(Prisma.sql`
+        UPDATE app.user_account
+        SET status = 'ACTIVE'::app.user_status_e,
+            email_verified = TRUE,
+            password_hash = ${input.passwordHash},
+            updated_at = statement_timestamp()
+        WHERE id = ${candidate.userAccountId}::uuid
+          AND status = 'INVITED'::app.user_status_e
+      `);
+      if (activated !== 1) {
+        throw new Error(
+          'Teacher invitation activation lost its locked account.',
+        );
+      }
+      return true;
+    });
+  }
+
+  async consumeEmailVerification(tokenHash: string): Promise<boolean> {
+    return this.prismaService.client.$transaction(async (transaction) => {
+      const consumed = await transaction.$queryRaw<
+        Array<{ userAccountId: string }>
+      >(Prisma.sql`
+        WITH candidate AS (
+          SELECT link.id, link.user_account_id
+          FROM app.one_time_link AS link
+          WHERE link.token_hash = ${tokenHash}
+            AND link.kind = 'EMAIL_VERIFICATION'::app.one_time_link_kind_e
+            AND link.status = 'PENDING'::app.link_status_e
+            AND link.used_at IS NULL
+            AND link.superseded_at IS NULL
+            AND link.expires_at > statement_timestamp()
+          FOR UPDATE
+        ), consumed AS (
+          UPDATE app.one_time_link AS link
+          SET status = 'USED'::app.link_status_e,
+              used_at = statement_timestamp()
+          FROM candidate
+          WHERE link.id = candidate.id
+            AND link.status = 'PENDING'::app.link_status_e
+          RETURNING candidate.user_account_id
+        )
+        UPDATE app.user_account AS account
+        SET email_verified = TRUE,
+            updated_at = statement_timestamp()
+        FROM consumed
+        WHERE account.id = consumed.user_account_id
+        RETURNING account.id::text AS "userAccountId"
+      `);
+      return consumed.length === 1;
+    });
   }
 
   async findOwnProfile(userAccountId: string): Promise<{

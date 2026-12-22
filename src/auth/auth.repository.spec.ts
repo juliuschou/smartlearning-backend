@@ -106,4 +106,85 @@ describe('AuthRepository session validity query', () => {
     );
     expect(query.values).toContain('hashed-token');
   });
+
+  it('consumes an invitation and activates the account in one transaction', async () => {
+    const queryRaw = jest
+      .fn()
+      .mockResolvedValueOnce([{ locked: '' }])
+      .mockResolvedValueOnce([
+        {
+          id: 'link-id',
+          userAccountId: 'account-id',
+          accountStatus: 'INVITED',
+          hasEffectiveTeacherRole: true,
+        },
+      ]);
+    const executeRaw = jest
+      .fn()
+      .mockResolvedValueOnce(1)
+      .mockResolvedValueOnce(1);
+    const transaction = { $queryRaw: queryRaw, $executeRaw: executeRaw };
+    const client = {
+      $transaction: jest.fn((callback: (tx: typeof transaction) => unknown) =>
+        callback(transaction),
+      ),
+    };
+    const repository = new AuthRepository({
+      client,
+    } as unknown as PrismaService);
+
+    await expect(
+      repository.consumeTeacherInvitation({
+        tokenHash: 'hashed-token',
+        passwordHash: 'hashed-password',
+      }),
+    ).resolves.toBe(true);
+
+    expect(client.$transaction).toHaveBeenCalledTimes(1);
+    expect(queryRaw).toHaveBeenCalledTimes(2);
+    expect(executeRaw).toHaveBeenCalledTimes(2);
+    const activationQuery = queryRaw.mock.calls[1][0] as {
+      sql?: string;
+      text?: string;
+      values?: unknown[];
+    };
+    expect(
+      `${activationQuery.sql ?? ''} ${activationQuery.text ?? ''}`,
+    ).toContain("link.kind = 'INVITATION'");
+    expect(activationQuery.values).toContain('hashed-token');
+    expect(executeRaw.mock.calls[0][0]).toBeDefined();
+    expect(executeRaw.mock.calls[1][0]).toBeDefined();
+  });
+
+  it('does not consume an invitation without an enabled TEACHER role', async () => {
+    const queryRaw = jest
+      .fn()
+      .mockResolvedValueOnce([{ locked: '' }])
+      .mockResolvedValueOnce([
+        {
+          id: 'link-id',
+          userAccountId: 'account-id',
+          accountStatus: 'INVITED',
+          hasEffectiveTeacherRole: false,
+        },
+      ]);
+    const executeRaw = jest.fn();
+    const transaction = { $queryRaw: queryRaw, $executeRaw: executeRaw };
+    const client = {
+      $transaction: jest.fn((callback: (tx: typeof transaction) => unknown) =>
+        callback(transaction),
+      ),
+    };
+    const repository = new AuthRepository({
+      client,
+    } as unknown as PrismaService);
+
+    await expect(
+      repository.consumeTeacherInvitation({
+        tokenHash: 'hashed-token',
+        passwordHash: 'hashed-password',
+      }),
+    ).resolves.toBe(false);
+    expect(executeRaw).not.toHaveBeenCalled();
+  });
 });

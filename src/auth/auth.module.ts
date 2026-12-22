@@ -37,6 +37,7 @@ import { EmailOutboxProcessor } from './email-outbox.processor';
     AuthSessionGuard,
     AuthRepository,
     AuthSecurityService,
+    PasswordResetService,
     ResetMailService,
   ],
 })

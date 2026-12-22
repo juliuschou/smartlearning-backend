@@ -215,6 +215,83 @@ describe('M02 role seed on disposable test database (read-only)', () => {
     // so the acceptance scenario reads explicitly.
     await runSeedAssertions(prisma!);
   });
+
+  it('seeds the M04 catalog, disabled P1 permission, and least-privilege defaults', async () => {
+    const expectedCodes = [
+      'M04_READ',
+      'M04_WRITE',
+      'M05_READ',
+      'M05_WRITE',
+      'M06_READ',
+      'M06_WRITE',
+      'M07_READ',
+      'M07_WRITE',
+      'M09_READ',
+      'M09_WRITE',
+      'M10_READ',
+      'M10_WRITE',
+      'M11_READ',
+      'M11_WRITE',
+      'ORGANIZATION_COMPETITION_MANAGE',
+    ];
+    const permissions = await prisma!.permission.findMany({
+      where: { permission_code: { in: expectedCodes } },
+      select: { id: true, permission_code: true, status: true },
+    });
+    expect(permissions).toHaveLength(expectedCodes.length);
+    expect(
+      permissions.find(
+        (permission) =>
+          permission.permission_code === 'ORGANIZATION_COMPETITION_MANAGE',
+      )?.status,
+    ).toBe('DISABLED');
+    expect(
+      permissions
+        .filter((permission) => permission.permission_code.startsWith('M04_'))
+        .map((permission) => permission.status)
+        .sort(),
+    ).toEqual(['ENABLED', 'ENABLED']);
+
+    const roleCodes = await prisma!.role.findMany({
+      where: { role_code: { in: ['SYSTEM_ADMIN', 'TEACHER'] } },
+      select: { id: true, role_code: true },
+    });
+    const roleIds = new Map(roleCodes.map((role) => [role.role_code, role.id]));
+    const permissionIds = new Map(
+      permissions.map((permission) => [
+        permission.permission_code,
+        permission.id,
+      ]),
+    );
+    const mappings = await prisma!.role_permission.findMany({
+      where: {
+        role_id: { in: [...roleIds.values()] },
+        permission_id: { in: [...permissionIds.values()] },
+      },
+      include: { role: true, permission: true },
+    });
+    const mappedCodes = (roleCode: string) =>
+      mappings
+        .filter((row) => row.role.role_code === roleCode)
+        .map((row) => row.permission.permission_code)
+        .sort();
+    expect(mappedCodes('SYSTEM_ADMIN')).toEqual(
+      ['M04_READ', 'M04_WRITE', 'M10_READ', 'M10_WRITE'].sort(),
+    );
+    expect(mappedCodes('TEACHER')).toEqual(
+      [
+        'M05_READ',
+        'M05_WRITE',
+        'M06_READ',
+        'M06_WRITE',
+        'M07_READ',
+        'M07_WRITE',
+        'M09_READ',
+        'M11_READ',
+        'M11_WRITE',
+      ].sort(),
+    );
+  });
 });
 
 describe('M02 dev database seed verification (read-only, opt-in)', () => {

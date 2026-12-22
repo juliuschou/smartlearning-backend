@@ -1,89 +1,145 @@
-# 2026-11-21 M02 Role Management Backend
+# 2026-12-22 M06 PUBLIC_APP_URL 環境設定修正
 
-## Goal / acceptance criteria
-- [ ] Implement backend role list and detail for fixed `SYSTEM_ADMIN` / `TEACHER`, including reserved marker, status, M04 permission summary, safe errors, and no sensitive fields.
-- [ ] Keep role code/name/description immutable and reject fixed-role deletion or metadata mutation.
-- [ ] Implement authorized role enable/disable with atomic protection for every enabled account's final effective role and the last effective system administrator; preserve assignments and immediately revoke affected sessions; re-enable must not revive revoked sessions.
-- [ ] Keep `USER_ROLE` assignment changes owned by M03; do not expose M02 assignment writes. Preserve multi-role/no implicit TEACHER semantics in login authorization.
-- [ ] Enforce server-side authentication and M04-defined permission contract; accurately document OpenAPI and cover acceptance behavior with tests.
+## Goal / Acceptance criteria
+- 修正活動加入資訊缺少或無效 `PUBLIC_APP_URL` 的設定問題；錯誤設定在啟動時明確拒絕且不洩漏設定值。
+- 所有適用的 tracked `.env*.example` 宣告 HTTP(S) 前端 base URL；不得修改任何實際 `.env` 或憑證。
+- 有效 URL 可正常傳入加入資訊服務；除缺少/無效設定由 runtime 503 改為 startup fail-fast 外，既有 API response contract 不變。
 
-## Risk & rollback
-- Risk: high; role/auth/session integrity and a cross-account concurrency invariant.
-- Affected: role reads/status, login-session revocation, account/assignment boundary, OpenAPI and tests.
-- Rollback: revert this feature's code/tests/docs/migration (if any) only; never automatically revert live database state or delete resources.
-- No Docker, database, migration, account provisioning, or external service operations absent separate explicit approval and fresh isolated test DB preflight.
+## Checklist
+- [x] 實作啟動時 `PUBLIC_APP_URL` 格式驗證，並由 controller 使用 AuthConfig/ConfigService。
+- [x] 同步更新所有適用的 app environment templates（含 production/staging；MinIO/CP8 專用模板不配置 app env）。
+- [x] 補上缺值、協定/認證/路徑/query 格式錯誤與有效值測試。
+- [x] 執行 targeted tests、typecheck、lint、format 與模板完整性檢查。
+- [x] 記錄 Results 與未驗證事項。
 
-## Working notes
-- The M02 source spec is `/home/user/projects/smartLearning/docs/智學互動平台/20_系統分析/M02 角色管理—使用者需求與驗收規格.md`; authoritative terminology is `/home/user/projects/smartLearning/docs/智學互動平台/20_系統分析/GLOSSARY.md`.
-- Existing M01 auth/session code and Prisma role models exist; no maintained M02 role controller/service or M03 assignment API was found. `AuthRepository.revokeSessionsForRole(roleId)` exists, as does session snapshot/validation logic.
-- M04 permission-summary service/API and permission codes are not yet implemented/confirmed. Must not invent permission codes or represent dependency failure as an empty summary; fail closed and document dependency integration.
-- M03 owns `USER_ROLE` writes and account disablement; must not implement these through M02. Last-admin guarantee spans M02/M03 operations, so cross-module transaction/locking integration is a key acceptance dependency.
-- Worktree started with unrelated `.gitignore` modification; preserve it.
+## Working Notes
+- 使用 `src/main.ts` 現有 `AuthConfig` fail-fast assertion pattern；目前 controller 延遲至 endpoint 才讀 `process.env.PUBLIC_APP_URL`。
+- 只更新 tracked example templates；`.env.development`、`.env.test`、`.env.production`、`.env.sandbox-rehearsal` 等實際檔案保留不動。
 
-## Steps
-- [x] Inspect existing auth/session/Prisma/error/OpenAPI patterns and identify authoritative M04/M01 contracts.
-- [x] Design minimal M02 controller/service/repository contract and explicit cross-module dependencies. User approved defining the minimal M04 permission contract in this task.
-- [x] Implement fixed role listing/detail, immutable metadata boundary, and M04 permission summary catalog.
-- [x] Implement role state changes with serializable final-role/last-admin checks and same-transaction session revocation.
-- [ ] Add focused tests mapped to every applicable M02 acceptance scenario, including error/dependency/concurrency paths; M03-owned assignment tests remain outside M02 because that module is absent.
-- [ ] Run authorized offline verification and validate OpenAPI; no DB-backed tests without the required approval and fresh disposable DB.
-- [ ] Record Results with exact verification and unresolved cross-module acceptance blockers.
+## Results
+- `AuthConfig.publicAppUrl` 透過 `ConfigService` 驗證必填、HTTP(S)、hostname，拒絕 credentials/path/query/fragment/trailing slash；`src/main.ts` 在 listen 前讀取驗證值，因此設定錯誤會 fail fast。活動 controller 改用 `AuthConfig`，加入資訊 URL 組合仍由既有 repository/service 邏輯處理。
+- `.env.example`、`.env.development.example`、`.env.test.example`、`.env.production.example`、`ops/staging-replica/.env.staging.example` 已宣告 key；production sample 的 `CORS_ORIGIN` 與 `PUBLIC_APP_URL` 同為可替換的 HTTPS frontend placeholder。MinIO rehearsal 與 CP8 範例不屬 Nest app env 模板，未加 app 設定。
+- 驗證：`npm test -- --runInBand auth.config.spec.ts activities.controller.spec.ts` PASS（2 suites / 8 tests）；`npm run typecheck` PASS；`npm run lint:check` PASS；`npm run format:check` PASS；`git diff --check` PASS。環境模板 grep 確認 5 個 app env templates 都有設定。
+- 未改任何實際 `.env`。實際開發環境 `.env.development` 目前缺少 `PUBLIC_APP_URL`，所以依新 fail-fast 行為啟動會失敗；使用者需在該本機檔新增 `PUBLIC_APP_URL=http://localhost:3001`（並在 deployment env 設定真實前端 origin），再重啟 backend。其餘實際 `.env` 未在本次核驗，亦未修改；未跑 DB integration/Docker。
 
 ---
 
-# 2026-11-23 M03-03 Account Creation (Teacher API + First Admin Bootstrap)
+# 2026-12-13 M05 題庫管理實作
 
-## Goal / acceptance criteria
-- [x] `POST /teachers` (M03-03): 登入且具 `M03_WRITE` 的系統管理者可建立老師帳號 — 帳號狀態 `INVITED`、`email_verified=false`、同一筆交易指派 `TEACHER` 角色（含 `assigned_by`）、建立 7 天 `INVITATION` 一次性連結與加密 `TEACHER_INVITATION` outbox 工作。
-- [x] 欄位規則依 M03 spec：姓名去空白後 1–100 code points、帳號名稱 `^[A-Za-z0-9._-]{3,32}$` 全平台唯一（不分大小寫）、Email ≤254 標準格式唯一（不分大小寫）、電話選填 E.164；重複回 409 `EMAIL_ALREADY_EXISTS` / `ACCOUNT_NAME_ALREADY_EXISTS`。
-- [x] Bootstrap `npm run bootstrap:admin`（`src/bootstrap/bootstrap-admin.ts` + 純邏輯 `bootstrapAdmin()`）：憑證僅來 env var、無 TTY/argv 外洩；同一筆交易建立 ACTIVE 帳號 + 有效 `SYSTEM_ADMIN` 指派（`assigned_by=null`）；冪等重跑安全停止 exit 0；失敗整筆回滾 exit 非 0。
-- [x] Migration `20261123000000_add_m03_account_management_permissions`：seed `M03_READ`/`M03_WRITE` 僅映射 `SYSTEM_ADMIN`（鏡像 M02 前例，註明 M04 擁有運行時維護）。
-- [x] OpenAPI：new path `/teachers` exported，`openapi:names:check` 通過；「重送以 409 為衝突結果（無 Idempotency-Key 持久化）」已記錄於契約文件。
+## Goal
+依 M05 驗收規格實作題庫管理 API（M05-01～M05-06）。計畫檔：~/.claude/plans/transient-weaving-hoare.md
 
-## Risk & rollback
-- Risk: medium-high（帳號建立/邀請連結/bootstrap 交易邊界）；migration 為純新增 seed（additive）。
-- Rollback: revert 本功能 code/tests/docs/migration；live DB seed rows 為 additive，不需資料復原。
-- Docker/DB 操作（`db:test:up`、`test:integration`）需使用者另行明確同意，本次未執行。
+## Checklist
+- [x] 權限登錄：permission-action-map.ts 加 M05_READ/M05_WRITE 與 routes
+- [x] src/question-sets/ 模組骨幹（module/controller/service/repository + DTOs + responses）
+- [x] DTO/題型規則驗證 spec
+- [x] service spec（權限/規則/404/複製命名）
+- [x] repository spec
+- [x] app.module 註冊
+- [x] test/question-sets.integration-spec.ts + fixture
+- [x] Verify：lint/format/typecheck/prisma validate/單元/整合/build/openapi export/命名檢查
 
-## Working notes
-- 冪等偏离：`user_account` 無 `idempotency_key` 欄位；單筆建立以「衝突即冪等（重送 → 409，不產生第二列）」+ OpenAPI 文件揭露。批次管理（M03 spec 要求冪等識別碼）為後續工作時須補齊。
-- 邀請啟用端點（一次性連結設密碼）屬 M01/M03 後續工作；outbox 寄送程序（`email-outbox.processor`）目前仍僅以密碼重設流程為已驗證路徑 — 邀請信 payload 用同一加密機制（`encryptPayload` 已泛化），送達流程待邀請啟用功能一併驗證。
-- Bootstrap 憑證交付管道（郵件/一次性下載）依《第一個帳號與角色建立指引》屬「待核定」部署契約；本實作只保證 env 輸入 + 不落 log/版本控制。
-- 整合測試已寫好待執行：`test/accounts.integration-spec.ts`（HTTP 全流程，模板=auth spec）與 `test/bootstrap-admin.integration-spec.ts`（直接 import `bootstrapAdmin()`）；兩者皆 `TEST_DB_RUN_ID` + `assertIntegrationReady` 閘門，僅測試時清理自建資料。
+## Working Notes
+- Schema 完備不需 migration；M05_READ/W 已在 catalog+seed；僅缺 action map 登錄。
+- 授權模式：service 手動檢查 permissionCodes；owner 檢查 SQL WHERE（404 不洩漏）。
+- D10 最後提交者勝：不帶版本檢查。
+- 選項唯一靠 DB 索引 uq_option_text_unique_in_q（lower(trim(option_text))）；tag 唯一 uq_tag_owner_name。
+- integration 需 disposable test DB；執行前確認 docker preflight。
 
-## Steps
-- [x] Migration（M03 權限碼 seed）
-- [x] `src/accounts/`：DTO / repository / service / controller / module，掛入 `app.module.ts`；`AuthSecurityService`、`ResetMailService` 由 AuthModule export
-- [x] 單元測試 15 全數通過（dto / service / controller / module-wiring + bootstrap 參數驗證）
-- [x] `src/bootstrap/bootstrap-admin.ts` + `bootstrap-admin.core.ts`（測試可 import）
-- [x] 兩支整合測試撰寫完成（執行需依 Docker rules 事先取得同意）
-- [x] `npm run openapi:export` + `openapi:names:check` 通過（`/teachers` + 201/400/401/403/409/503 記載）
-- [x] lint:check / typecheck / npm test(117 passed) / build 全數通過
-- [x] 整合測試於全新 disposable test DB 執行完成（run `20261123120405-51186847`，使用者同意）
+## Results
+- M05 題庫管理 API（M05-01～M05-06）實作完成：src/question-sets/（module/controller/service/repository/DTOs）、permission-action-map 登錄 M05_READ/M05_WRITE、app.module 註冊、test/question-sets.integration-spec.ts。
+- 測試環境：全新 disposable test DB run_id 20261213121216-c88973fb（project sltest-20261213121216-c88973fb，port 5432 loopback，6 migrations，0 業務資料列），舊測試 run volumes 由使用者手動刪除後重建。
+- 驗證（2026-12-13）：
+  - test:integration（TEST_DB_RUN_ID=20261213121216-c88973fb）：8 suites / 33 passed / 1 skipped，exit 0。
+  - 單元測試、lint:check、format:check、typecheck：全綠（修正 M05 新碼 unused imports 與 prettier 格式後重跑）。
+- 未 commit；待使用者 review。
+- 測試環境 cleanup：run 20261213121216-c88973fb 的容器/network/2 volumes 已以精確名稱刪除，僅剩 dev-db 資源。
 
-## Results（2026-11-23）
+---
 
-**整合測試（disposable test DB run 20261123120405-51186847，postgres:16，4 migrations，users 同意執行）**
-- `npm run test:integration`：4 suites，15 passed，1 skipped（opt-in dev DB 檢查，符合設計）
-- 新增 `test/accounts.integration-spec.ts`：6 cases passed —
-  201 全鏈路（INVITED/TEACHER assigned_by/7 天 INVITATION 連結 PENDING/加密 outbox PENDING，回應無密碼與 token）、未登入 401、TEACHER 呼叫者 403、大小寫重複 email/accountName 409 且不建第二列、8 種無效 payload 400、缺 CSRF/非信任 Origin 403。
-- 新增 `test/bootstrap-admin.integration-spec.ts`：4 cases passed —
-  同一交易建立 ACTIVE 帳號+SYSTEM_ADMIN 指派（assigned_by null）並可 argon2 verify、冪等重跑（帳號與指派數不變）、已存在無管理者 Email 安全停止（回滾指派）、密碼政策拒絕完全回滾。
-- 執行後驗證 clean baseline：user_account/user_role/one_time_link/email_outbox/login_session 皆 0（僅剩 migration seed 的角色/權限目錄 10 列）。
-- 清理：容器與 network 以精確識別移除；volumes `sltest-20261123120405-51186847_{test_pgdata,test_db_secrets}` 依腳本設計保留待處置。
+# 2026-12-15 M06 教學活動管理實作
 
-**整合測試期間修正的程式問題**
-1. Raw SQL 唯一性衝突經 driver adapter 以 `P2010`（非 P2002）呈現，實際 Postgres 約束名在 `meta.driverAdapterError.cause`；`accounts.service.ts` 改為解析約束名（`uq_user_email_lower` / `uq_user_account_name`）回對應 409，並以 Jest probe 確認錯誤形狀後刪除 probe。
-2. 整合測試 app 未經 `main.ts` bootstrap 須手動掛全域 `ValidationPipe`（測試端修正，與 production 行為一致）。
-3. 邀請 outbox 需要 `EMAIL_OUTBOX_ENABLED`/`PASSWORD_RESET_URL`/`RESET_OUTBOX_ENCRYPTION_KEY`/`TEACHER_INVITATION_URL`；整合測試以 fixture 值注入（不實際寄信，只驗證資料面）。
+## Goal / Acceptance criteria
+依 `M06 教學活動管理—使用者需求與驗收規格.md` 實作 M06 API；授權及主持者範圍檢查、題目快照、活動清單分頁、設定／模式鎖定、加入資訊與冪等結束均符合規格，OpenAPI 與測試同步更新。
 
-**離線驗證（最終）**
-- `lint:check` 0 errors、`typecheck` 乾淨、`npm test` 117/117 passed、`npm run build` 成功
-- `openapi:export` + `openapi:names:check`：`/teachers` 已記載（201/400/401/403/409/503），55 條 GLOSSARY 規則通過
-- Bootstrap CLI 冒煙：`node dist/src/bootstrap/bootstrap-admin.js` 無 DATABASE_URL 時 exit 1 並輸出明確錯誤，無秘密外洩
+## Checklist
+- [x] 盤點 M06 schema、M05 題庫快照、auth/permission、API 慣例及既有 lifecycle 邊界
+- [x] 新增 activities 模組及 DTO/response/errors/controller/service/repository
+- [x] 建立活動、題目快照、活動檢視與分頁清單
+- [x] 設定驗證及分組確認／解鎖重建／首道計分題鎖定原子狀態轉換
+- [x] 加入資訊輪替／撤銷及活動冪等結束
+- [x] 新增 M06 integration spec，覆蓋建立／冪等、權限與 owner scope、分組歷史、加入資訊、活動結束及 DB trigger
+- [x] 完成成功的 M06 integration run（team_no 回歸斷言改為分別驗證封存／有效分組的 1-based 順序；全新隔離 run 通過）
+- [x] 驗證 lint/format/typecheck/build/Prisma schema；OpenAPI 以 in-memory unit contract test 驗證
+- [x] 檢查 diff 並整理結果與未驗證項目
 
-**待核定／後續**
-- 邀請啟用端點（一次性連結設密碼）屬 M01/M03 後續；outbox 邀請信送達流程需屆時驗證
-- Bootstrap 憑證交付管道依指引屬「待核定」部署契約
-- 批次管理補 Idempotency-Key 持久化（本次以衝突即冪等 + OpenAPI 揭露）
-- 兩個舊 run 的 retained volumes（已刪 `20261122153112` 與本次 `20261123120405` 的 pgdata/secrets 仍在）待處置
+## Working Notes
+- 已有 M06 權限 catalog、活動核心資料表及不可變題目快照模型；route map 原先缺 M06 routes，已補登。新增 `anonymous_mode`／`nickname_enabled` 與 `session_team.is_active` schema 欄位及 migrations，僅獲授權修改檔案，未執行 migration。
+- TEAM 重建透過 `is_active=false` 保留舊隊伍與隊員關聯，再建有效隊伍；唯一性只套用有效隊伍；相同設定重送不會再次重建隊伍。
+- 活動建立及加入資訊建立／輪替要求 `Idempotency-Key`；重送一致請求重播原結果，同 key 不同活動／資源請求回覆衝突。
+- 首道計分題開放時由資料庫 trigger 在相同交易設定活動模式鎖定並鎖住有效隊伍；不另提供可提前呼叫的 HTTP 鎖定操作。
+- 嚴禁未經明確同意執行 migration、DDL、Compose 啟動或會隱式改 DB 的整合測試。
+- 高風險範圍：活動授權、不可變快照與併發生命週期；以新增模組為主，可透過 revert 回復。
+
+## Results
+- 新增 `src/activities/` M06 controller/service/repository、DTO、回應、guard 及測試；註冊活動模組與 M06 permission route map。
+- 新增三個 additive migration 與 Prisma schema 欄位；依使用者授權，migration 只套用於三個新建的 disposable test DB run，測試環境皆已精確清理，未接觸 `smartlearning-dev-db`。
+- 驗證（2026-12-15）：目標 Jest unit suites 4/4、26/26 tests 通過；`npm run lint:check`、`npm run format:check`、`npm run typecheck`、`npm run build`、`npm run prisma:dev:validate` 全通過；`git diff --check` 無錯誤。
+- M06 integration spec 曾發現並修正三項問題：ActivitiesModule 缺少 Auth/Prisma module imports、JSONB builder bind parameter 未明確 cast、分組重建使用不存在的 `SETTLED` enum literal（改為資料庫定義的 `COMPLETED`）。整合測試未取得成功結果：修正前的兩次 API 執行分別因上述 SQL 問題回覆 503；修正後最後一次命令被 auto-mode 安全檢查阻擋，該次 0 tests 執行。故 M06 真實 DB integration 行為仍未驗證通過。
+- disposable DB run IDs：`20261215111909-7b34b917`、`20261215114038-28d65a3a`、`20261215114906-77a62919`；三個 run 的容器、資料／秘密 volumes 及 networks 均依核准範圍清理。最後 `db:test:preflight` PASS；只剩開發 DB 資源。
+- OpenAPI routes 以不連資料庫的 in-memory unit spec 驗證；未執行 `npm run openapi:export`。未 commit。
+- M06 team history regression correction：`test/activities.integration-spec.ts` 改為分別斷言 inactive 舊隊伍與 active 新隊伍各自按 `team_no` 排序（兩組均為 1-based）；未改 production numbering。
+- 最新驗證（2026-12-15）：`TEST_DB_RUN_ID=20261215140339-1d9cc55f NODE_ENV=test npm run test:integration -- --runTestsByPath test/activities.integration-spec.ts` PASS（1 suite / 1 test）；9 migrations 全數成功，`db:test:assert-integration` PASS。通過後精確移除該 run 的容器、兩個 volumes、兩個 networks；資源查詢為空，最終 `db:test:preflight` PASS。
+
+## 2026-12-17 修正：M06 活動設定在 TEAM 模式下的保存失敗
+
+### 問題
+UI 在 TEAM 活動按「保存活動設定」一律回 400，前端只顯示通用文案「提交內容不符合欄位或契約規則，整筆未保存」。
+
+### 根因
+`ActivitiesRepository.updateSettings` 要求 `teamCount` 與 `teamNames` 必須成對提供；UI 只送 `teamNames`（且 `groupingMode === "TEAM"` 時一律送出），因此任何 TEAM 活動的 PATCH 都會被配對檢查擋下。
+
+### Checklist
+- [x] 後端移除成對規則：`teamNames` 為隊伍組成唯一來源，`teamCount` 只能用來與長度比對，單獨提供會被拒。
+- [x] TEAM 模式的 `teamNames` 加上 2–10 隊、非空白、不重複、長度 ≤30 的驗證（與 unlockAndRebuild 一致）。
+- [x] 由 INDIVIDUAL 切換到 TEAM 且未提供 `teamNames` 時拒絕，避免留下空分組。
+- [x] Swagger DTO 描述補上契約規則。
+- [x] UI：`teamNames` 只在真正變更時送出；切到 TEAM 但無隊名時本地先擋。
+- [x] UI：模式選單改為受控，切換到 TEAM 時即時顯示隊名欄位。
+- [x] UI：錯誤映射改用後端實際錯誤碼（`M06_*`），保留舊別名相容。
+- [x] 單元測試：repository 5 個新案例；UI 新增 1 個案例並修正既有 2 個。
+- [ ] 整合測試：新增回歸案例（只改 leaderboard_mode、單獨 teamCount、隊名不足）— **未執行**，見下方阻礙。
+
+### 驗證（2026-12-17）
+- `npm run typecheck`：PASS
+- `npm run lint:check`：PASS
+- `npm test`：40 suites / 298 tests PASS
+- UI `npm run typecheck` / `eslint`：PASS
+- UI `vitest run`：17 files / 155 tests PASS
+
+### 未驗證 / 阻礙
+- `test/activities.integration-spec.ts` 的新回歸案例需要全新的拋棄式 test DB。`db:test:preflight` 因既有 `sltest-20261216140038-1d900e5b` 容器（run 於 2026-12-16，已運行約 25 小時）而 FAIL。依規則不得 `docker start` 重用、也不得自行刪除；需使用者決定保留或清理後再建立新 run。
+
+### 追加修正（2026-12-17）：加入資訊按鈕與 PUBLIC_APP_URL
+
+- [x] `PUBLIC_APP_URL` 補進 `.env.example`、`.env.development.example`、`.env.test.example`，註明缺少時回 503 `M06_JOIN_URL_UNAVAILABLE`。
+- [x] controller 抽出 `publicAppUrl()`：缺少設定時以 `Logger.error` 記錄設定名稱（不記錄值），對外維持通用 503。
+- [x] 列表／明細查詢新增 `hasJoinInformation`（`EXISTS` 有效 `session_join_info`），並加入 `ActivityResponseDto`。
+- [x] UI 改以列表列的 `hasJoinInformation` 決定「產生」或「輪替」，不再依賴明細面板狀態。
+- [x] 「產生加入資訊」也加上確認視窗（後端 create 同樣會作廢既有的一組）。
+- [x] 測試：新增 `activities.controller.spec.ts`（缺少／正常設定）、OpenAPI schema 檢查、UI 回歸 2 案例。
+- [x] lessons 追加兩條：範例環境檔同步、破壞性操作依資料自身狀態判斷。
+
+驗證（2026-12-17 追加）：後端 typecheck／lint:check／format:check PASS，`npm test` 41 suites / 301 tests PASS；UI typecheck／eslint PASS，vitest 17 files / 157 tests PASS。
+仍未執行：整合測試（既有 `sltest-20261216140038-1d900e5b` 容器佔用 run identity，preflight FAIL）。
+
+### 整合測試補驗（2026-12-17，使用既有 run）
+
+- 使用既有 `sltest-20261216140038-1d900e5b`（Docker context `default`、healthy、migration 9/9）。
+- 該 run 原有 38 筆人工 seed／UI 演練殘留；經使用者授權在該容器內 `TRUNCATE` 34 張 `app` 業務表（保留 `_prisma_migrations` 與 role／permission 基線），未動開發 DB、未刪容器／volume。
+- 清空後 `db:test:assert-integration` PASS。
+- `test/activities.integration-spec.ts` PASS（含本次新增的三個回歸斷言：只改 leaderboardMode、單獨 teamCount 被拒、隊名不足被拒）。
+- 另以「每個套件前重置為空基線」的方式逐一執行全部 11 個整合套件，全部 PASS（合計 35 passed / 1 skipped）。
+  - 全量 `npm run test:integration` 一次跑完會失敗，屬設計行為：每個套件都要求空基線，前一套件留下的資料會讓後續套件在 `assertTestTarget` 被拒。
+- 收尾：最後一個套件留下的資料再次清空，`db:test:assert-integration` 回到 PASS；容器與 volume 保留未刪。
+- **未驗證**：`test/ui-teacher-account.integration-spec.ts` 與 `teacher-pagination` 的 `TEST_*_ALLOW_EXISTING / KEEP_*` 模式未測；本次僅走預設的空基線路徑。

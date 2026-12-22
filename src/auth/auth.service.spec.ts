@@ -26,12 +26,15 @@ describe('AuthService', () => {
     revokeSession: jest.fn(),
     revokeAllSessionsForAccount: jest.fn(),
     revokeSessionsForRole: jest.fn(),
+    consumeEmailVerification: jest.fn(),
+    consumeTeacherInvitation: jest.fn(),
   };
   const security = {
     createSessionCredential: jest
       .fn()
       .mockReturnValue('opaque-session-credential'),
     hashSessionCredential: jest.fn((value: string) => `sha256:${value}`),
+    hashOneTimeCredential: jest.fn((value: string) => `one-time:${value}`),
     createCsrfToken: jest.fn((subject: string) => `csrf:${subject}`),
   };
   const config = { assertSessionDurations: jest.fn() };
@@ -91,6 +94,56 @@ describe('AuthService', () => {
       sessionCredential: 'opaque-session-credential',
       csrfToken: 'csrf:sha256:opaque-session-credential',
     });
+  });
+
+  it('activates a teacher invitation with a hashed one-time token and password', async () => {
+    repository.consumeTeacherInvitation.mockResolvedValue(true);
+    (argon2.hash as jest.Mock).mockResolvedValue('hashed-new-password');
+
+    await expect(
+      service.activateTeacherInvitation('a'.repeat(43), 'new-password'),
+    ).resolves.toBeUndefined();
+    expect(argon2.hash).toHaveBeenCalledWith('new-password');
+    expect(repository.consumeTeacherInvitation).toHaveBeenCalledWith({
+      tokenHash: `one-time:${'a'.repeat(43)}`,
+      passwordHash: 'hashed-new-password',
+    });
+  });
+
+  it('rejects invalid invitations and weak activation passwords', async () => {
+    repository.consumeTeacherInvitation.mockResolvedValue(false);
+
+    await expect(
+      service.activateTeacherInvitation('invalid', 'new-password'),
+    ).rejects.toMatchObject({
+      response: { code: 'TEACHER_INVITATION_INVALID' },
+    });
+    await expect(
+      service.activateTeacherInvitation('a'.repeat(43), 'short'),
+    ).rejects.toMatchObject({ response: { code: 'PASSWORD_POLICY_FAILED' } });
+    expect(repository.consumeTeacherInvitation).not.toHaveBeenCalled();
+  });
+
+  it('consumes a valid email-verification token through the repository', async () => {
+    repository.consumeEmailVerification.mockResolvedValue(true);
+
+    await expect(service.verifyEmail('a'.repeat(43))).resolves.toBeUndefined();
+    expect(security.hashOneTimeCredential).toHaveBeenCalledWith('a'.repeat(43));
+    expect(repository.consumeEmailVerification).toHaveBeenCalledWith(
+      `one-time:${'a'.repeat(43)}`,
+    );
+  });
+
+  it('rejects invalid or already-consumed email-verification links', async () => {
+    repository.consumeEmailVerification.mockResolvedValue(false);
+
+    await expect(service.verifyEmail('invalid')).rejects.toMatchObject({
+      response: { code: 'EMAIL_VERIFICATION_INVALID' },
+    });
+    await expect(service.verifyEmail('a'.repeat(43))).rejects.toMatchObject({
+      response: { code: 'EMAIL_VERIFICATION_INVALID' },
+    });
+    expect(repository.consumeEmailVerification).toHaveBeenCalledTimes(1);
   });
 
   it('returns the same generic failure for missing, inactive, unverified, roleless, and wrong-password cases', async () => {

@@ -98,6 +98,53 @@ export class AuthService {
     };
   }
 
+  async activateTeacherInvitation(
+    token: string,
+    newPassword: string,
+  ): Promise<void> {
+    if (!isValidPasswordInput(newPassword)) {
+      throw new BadRequestException({
+        code: 'PASSWORD_POLICY_FAILED',
+        message: 'The new password does not meet the password policy.',
+      });
+    }
+    if (!/^[A-Za-z0-9_-]{40,64}$/.test(token)) {
+      throw this.invalidTeacherInvitation();
+    }
+
+    try {
+      const passwordHash = await argon2.hash(newPassword);
+      const activated = await this.repository.consumeTeacherInvitation({
+        tokenHash: this.security.hashOneTimeCredential(token),
+        passwordHash,
+      });
+      if (!activated) throw this.invalidTeacherInvitation();
+    } catch (error) {
+      if (
+        error instanceof BadRequestException ||
+        error instanceof ServiceUnavailableException
+      ) {
+        throw error;
+      }
+      throw this.serviceUnavailable();
+    }
+  }
+
+  async verifyEmail(token: string): Promise<void> {
+    if (!/^[A-Za-z0-9_-]{40,64}$/.test(token)) {
+      throw this.invalidEmailVerification();
+    }
+    try {
+      const consumed = await this.repository.consumeEmailVerification(
+        this.security.hashOneTimeCredential(token),
+      );
+      if (!consumed) throw this.invalidEmailVerification();
+    } catch (error) {
+      if (error instanceof BadRequestException) throw error;
+      throw this.serviceUnavailable();
+    }
+  }
+
   async getOwnProfile(userAccountId: string) {
     try {
       const profile = await this.repository.findOwnProfile(userAccountId);
@@ -231,6 +278,20 @@ export class AuthService {
       randomBytes(32).toString('base64url'),
     );
     return this.dummyPasswordHash;
+  }
+
+  private invalidTeacherInvitation(): BadRequestException {
+    return new BadRequestException({
+      code: 'TEACHER_INVITATION_INVALID',
+      message: 'The teacher invitation link is invalid or expired.',
+    });
+  }
+
+  private invalidEmailVerification(): BadRequestException {
+    return new BadRequestException({
+      code: 'EMAIL_VERIFICATION_INVALID',
+      message: 'The email verification link is invalid or expired.',
+    });
   }
 
   private unauthorized(): UnauthorizedException {
