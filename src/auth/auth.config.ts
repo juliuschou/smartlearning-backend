@@ -78,6 +78,37 @@ export class AuthConfig {
     return Buffer.from(secret, 'utf8');
   }
 
+  get publicAppUrl(): string {
+    const value = this.config.get<string>('PUBLIC_APP_URL')?.trim();
+    if (!value) {
+      throw new Error('PUBLIC_APP_URL must be configured.');
+    }
+
+    let parsed: URL;
+    try {
+      parsed = new URL(value);
+    } catch {
+      throw new Error('PUBLIC_APP_URL must be a valid HTTP(S) base URL.');
+    }
+
+    if (
+      !['http:', 'https:'].includes(parsed.protocol) ||
+      parsed.hostname === '' ||
+      parsed.username !== '' ||
+      parsed.password !== '' ||
+      parsed.pathname !== '/' ||
+      parsed.search !== '' ||
+      parsed.hash !== '' ||
+      value.includes('?') ||
+      value.includes('#') ||
+      value.endsWith('/')
+    ) {
+      throw new Error('PUBLIC_APP_URL must be a valid HTTP(S) base URL.');
+    }
+
+    return value;
+  }
+
   assertSessionDurations(): void {
     const idle = this.config.get<string>('SESSION_IDLE_MS');
     const absolute = this.config.get<string>('SESSION_ABSOLUTE_MS');

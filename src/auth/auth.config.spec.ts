@@ -30,6 +30,30 @@ describe('AuthConfig', () => {
     ).toThrow();
   });
 
+  it('requires PUBLIC_APP_URL to be an HTTP(S) base URL without credentials or path', () => {
+    expect(() => createConfig({}).publicAppUrl).toThrow(
+      'PUBLIC_APP_URL must be configured.',
+    );
+
+    const invalidValues = [
+      'javascript:alert(1)',
+      'https://user:secret@app.example.test',
+      'https://app.example.test/join',
+      'https://app.example.test?',
+    ];
+    for (const PUBLIC_APP_URL of invalidValues) {
+      expect(() => createConfig({ PUBLIC_APP_URL }).publicAppUrl).toThrow(
+        'PUBLIC_APP_URL must be a valid HTTP(S) base URL.',
+      );
+    }
+  });
+
+  it('returns a valid PUBLIC_APP_URL base URL', () => {
+    expect(
+      createConfig({ PUBLIC_APP_URL: 'https://app.example.test' }).publicAppUrl,
+    ).toBe('https://app.example.test');
+  });
+
   it('does not allow insecure session cookies in production', () => {
     const config = createConfig({ NODE_ENV: 'production' });
     expect(config.sessionCookieSecure).toBe(true);

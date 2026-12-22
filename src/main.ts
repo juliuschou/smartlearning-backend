@@ -11,6 +11,7 @@ async function bootstrap(): Promise<void> {
   authConfig.assertSessionDurations();
   void authConfig.cookieSigningSecret;
   const allowedOrigins = authConfig.allowedOrigins;
+  void authConfig.publicAppUrl;
 
   app.use(cookieParser());
   app.enableCors({

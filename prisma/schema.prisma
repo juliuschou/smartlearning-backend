@@ -501,6 +501,7 @@ model session_team {
   team_no                       Int
   name                          String
   locked_at                     DateTime?                       @db.Timestamptz(6)
+  is_active                     Boolean                         @default(true)
   created_at                    DateTime                        @default(now()) @db.Timestamptz(6)
   updated_at                    DateTime                        @default(now()) @db.Timestamptz(6)
   leaderboard_entry             leaderboard_entry[]
@@ -509,8 +510,8 @@ model session_team {
   team_membership               team_membership[]
   team_score_ledger             team_score_ledger[]
 
-  @@unique([session_id, name], map: "uq_team_name")
-  @@unique([session_id, team_no], map: "uq_team_no")
+  @@unique([session_id, name], where: raw("is_active"), map: "uq_team_name_active")
+  @@unique([session_id, team_no], where: raw("is_active"), map: "uq_team_no_active")
   @@schema("app")
 }
 
@@ -560,6 +561,8 @@ model teaching_session {
   mode_locked                                                    Boolean              @default(false)
   grouping_locked                                                Boolean              @default(false)
   scoring_enabled                                                Boolean              @default(false)
+  anonymous_mode                                                 Boolean?
+  nickname_enabled                                               Boolean?
   first_scoring_opened                                           Boolean              @default(false)
   status                                                         activity_status_e    @default(NOT_STARTED)
   started_at                                                     DateTime?            @db.Timestamptz(6)

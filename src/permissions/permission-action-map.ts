@@ -7,6 +7,8 @@ export const MODULE_PERMISSION_CODES = {
   M04_WRITE: 'M04_WRITE',
   M05_READ: 'M05_READ',
   M05_WRITE: 'M05_WRITE',
+  M06_READ: 'M06_READ',
+  M06_WRITE: 'M06_WRITE',
 } as const;
 
 export type PermissionAction = {
@@ -112,6 +114,56 @@ export const PERMISSION_ACTION_MAP: readonly PermissionAction[] = [
     method: 'PUT',
     route: '/permissions/roles/:roleCode',
     permissionCode: MODULE_PERMISSION_CODES.M04_WRITE,
+  },
+  {
+    method: 'GET',
+    route: '/activities',
+    permissionCode: MODULE_PERMISSION_CODES.M06_READ,
+  },
+  {
+    method: 'GET',
+    route: '/activities/:activityId',
+    permissionCode: MODULE_PERMISSION_CODES.M06_READ,
+  },
+  {
+    method: 'POST',
+    route: '/activities',
+    permissionCode: MODULE_PERMISSION_CODES.M06_WRITE,
+  },
+  {
+    method: 'PATCH',
+    route: '/activities/:activityId/settings',
+    permissionCode: MODULE_PERMISSION_CODES.M06_WRITE,
+  },
+  {
+    method: 'POST',
+    route: '/activities/:activityId/grouping/confirm',
+    permissionCode: MODULE_PERMISSION_CODES.M06_WRITE,
+  },
+  {
+    method: 'POST',
+    route: '/activities/:activityId/grouping/unlock-rebuild',
+    permissionCode: MODULE_PERMISSION_CODES.M06_WRITE,
+  },
+  {
+    method: 'POST',
+    route: '/activities/:activityId/join-information',
+    permissionCode: MODULE_PERMISSION_CODES.M06_WRITE,
+  },
+  {
+    method: 'POST',
+    route: '/activities/:activityId/join-information/revoke',
+    permissionCode: MODULE_PERMISSION_CODES.M06_WRITE,
+  },
+  {
+    method: 'POST',
+    route: '/activities/:activityId/start',
+    permissionCode: MODULE_PERMISSION_CODES.M06_WRITE,
+  },
+  {
+    method: 'POST',
+    route: '/activities/:activityId/end',
+    permissionCode: MODULE_PERMISSION_CODES.M06_WRITE,
   },
   {
     method: 'GET',

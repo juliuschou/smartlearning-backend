@@ -21,6 +21,25 @@ describe('PERMISSION_ACTION_MAP', () => {
     expect(new Set(actionKeys).size).toBe(actionKeys.length);
   });
 
+  it('maps M06 activity routes to the module-specific read and write permissions', () => {
+    expect(PERMISSION_ACTION_MAP).toEqual(
+      expect.arrayContaining([
+        { method: 'GET', route: '/activities', permissionCode: 'M06_READ' },
+        {
+          method: 'GET',
+          route: '/activities/:activityId',
+          permissionCode: 'M06_READ',
+        },
+        { method: 'POST', route: '/activities', permissionCode: 'M06_WRITE' },
+        {
+          method: 'POST',
+          route: '/activities/:activityId/end',
+          permissionCode: 'M06_WRITE',
+        },
+      ]),
+    );
+  });
+
   it('uses the module-specific read and write permissions for current APIs', () => {
     expect(PERMISSION_ACTION_MAP).toEqual(
       expect.arrayContaining([
