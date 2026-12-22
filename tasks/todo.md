@@ -1,3 +1,33 @@
+# 2026-12-22 CI Prisma Client generation fix
+
+## Goal / Acceptance criteria
+- Ensure each isolated CI job that compiles/tests Prisma imports generates the ignored `generated/prisma-app` client before use.
+- Client generation must be database-independent; generated files and secrets are not committed.
+
+## Checklist
+- [x] Confirm CI failure is caused by missing generated Prisma Client in isolated OpenAPI and Unit tests jobs.
+- [x] Verify the Prisma 7 generate command using the repo schema without database access.
+- [x] Add generation steps to the OpenAPI and Unit tests jobs only.
+- [x] Run Prisma generation, build, full unit tests, OpenAPI export/client/name checks, and workflow formatting checks.
+- [x] Record results and remaining CI limitations.
+
+## Results
+- `./node_modules/.bin/prisma generate --schema prisma/schema.prisma`: PASS; generated Prisma Client 7.10.1 to the ignored output directory without database access.
+- `npm run build`: PASS.
+- `npm test -- --runInBand`: PASS (41 suites / 302 tests).
+- `npm run openapi:export`: PASS; output is under ignored `dist/`.
+- `npm run openapi:client:check`: PASS; generated client typings under ignored `dist/`.
+- `npm run openapi:names:check`: PASS (55 curated glossary rules).
+- `node_modules/.bin/prettier --check .github/workflows/ci.yml`: PASS.
+- `git diff --check`: PASS. No DB/Docker commands were used. Remote CI has not yet been rerun on this follow-up branch.
+
+## Working Notes
+- PR #7 was merged; work is on follow-up branch `fix/ci-prisma-client-generation` from latest `origin/main`.
+- Generated Prisma Client output is ignored under `generated/prisma-app`; do not commit it.
+- The migration job is isolated and does not share generated files with other jobs; it does not need this step.
+
+---
+
 # 2026-12-22 M06 PUBLIC_APP_URL 環境設定修正
 
 ## Goal / Acceptance criteria

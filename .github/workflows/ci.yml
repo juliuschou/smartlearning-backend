@@ -138,6 +138,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Generate Prisma Client
+        run: npx prisma generate --schema prisma/schema.prisma
+
       - name: Build and validate OpenAPI document
         run: npm run openapi:export
 
@@ -162,6 +165,9 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Generate Prisma Client
+        run: npx prisma generate --schema prisma/schema.prisma
 
       - name: Run unit tests when specs exist
         run: |
